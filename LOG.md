@@ -268,6 +268,15 @@ own repo, as required.
   tried a few automated fixes, one of them visibly broke the crop, so I had
   Claude revert and leave it for later rather than risk the art.
 
+---
+
+**Artifact 3 submission ends here** (submitted 2026-10-25). Everything
+below is later work on Upkeep, after Artifact 3 was graded — kept in this
+same log rather than a separate one since it's the same project, just past
+the point Chris's Unit 3 feedback asked to mark.
+
+---
+
 ## 2026-11-16 — Mobile audit, Dashboard quick-add moves, pixel-art theme merged, Food tab cleanup
 
 - Asked for a mobile-view pass. Fixed a sticky-hover CSS bug, a cramped
