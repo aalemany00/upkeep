@@ -113,6 +113,7 @@ const ms = (t) => t?.toMillis?.() || 0;
 const perUser = new Map();
 const due = (await db.collectionGroup("calendarFeeds").get()).docs
   .map((d) => ({ ref: d.ref, feed: d.data() }))
+  .filter(({ feed }) => feed.url) // the old browser sync could leave empty ones behind
   .filter(({ ref }) => !process.env.ONLY_USER || ref.parent.parent?.id === process.env.ONLY_USER)
   .filter(({ ref }) => { const uid = ref.parent.parent?.id; perUser.set(uid, (perUser.get(uid) || 0) + 1); return uid && perUser.get(uid) <= PER_USER; })
   .filter(({ feed }) => !ms(feed.lastTriedAt) || ms(feed.syncRequestedAt) > ms(feed.lastTriedAt) || Date.now() - ms(feed.lastTriedAt) > EVERY_HOURS * 3600000)
