@@ -7,7 +7,8 @@
   "scripts": {
     "coach-note": "node coach-note.js",
     "coach-ask": "node coach-ask.js",
-    "sync-calendars": "node sync-calendars.js"
+    "sync-calendars": "node sync-calendars.js",
+    "sync-garmin": "node sync-garmin.js"
   },
   "dependencies": {
     "firebase-admin": "^12.6.0",

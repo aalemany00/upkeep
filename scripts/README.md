@@ -130,6 +130,27 @@ the Firebase secret. No AI is involved. Each calendar is read every 3 hours,
 or sooner if someone taps Sync. For an update right away, use **Run workflow**
 on the Actions tab.
 
+## Garmin
+
+```bash
+node sync-garmin.js          # copy steps, sleep, weight and cardio from Garmin
+```
+
+`.github/workflows/sync-garmin.yml` runs it twice an hour. It fills one
+account and does nothing until both of these repository secrets exist:
+
+- `GARMIN_PERSONAL_API_KEY`: from Garmin Connect on the web, under
+  [Personal API Key](https://connect.garmin.com/app/settings/personalApiToken).
+  It lasts up to a year. Garmin emails about a week before it ends.
+- `GARMIN_ACCOUNT_EMAIL`: the email that account uses to sign in to Upkeep.
+
+Set them on GitHub under Settings, Secrets and variables, Actions, or with
+`gh secret set NAME -R aalemany00/upkeep`, which asks for the value without
+showing it. Never put the key in a file here: this repository is public.
+
+To stop it, disable the workflow on the Actions tab and delete the key in
+Garmin Connect. What was already imported stays.
+
 ## Exercise catalog
 
 ```bash

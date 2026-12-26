@@ -100,6 +100,8 @@ substantial lands — a new feature, a real bug fix, an architecture decision.
 - The catalog is `seed-exercises.js` then `refresh-catalog.js` (renames,
   hidden non-exercises, corrected gear, additions, staples first). Ids are
   never removed or reused, because logged history points at them.
+- Garmin import (`scripts/sync-garmin.js`): one-way, one account, plain code.
+  What the person logs themselves always wins over Garmin's version.
 - Anything typed by a user, read from a photo or feed, or written by the
   model goes through `esc()` (`ui.js`) before it reaches `innerHTML`.
 

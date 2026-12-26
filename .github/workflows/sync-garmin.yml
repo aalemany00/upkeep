@@ -1,0 +1,63 @@
+name: Sync Garmin
+
+# Copies steps, sleep, weight and cardio from Garmin Connect into one account
+# (scripts/sync-garmin.js). No AI. Does nothing until these repository secrets
+# exist: GARMIN_PERSONAL_API_KEY and GARMIN_ACCOUNT_EMAIL.
+#
+# GitHub runs scheduled jobs when it has room, which can be well after the
+# time below. To sync right away, use "Run workflow" on the Actions tab.
+on:
+  schedule:
+    - cron: "14,44 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-garmin
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check that Garmin is set up
+        id: setup
+        env:
+          KEY: ${{ secrets.GARMIN_PERSONAL_API_KEY }}
+          EMAIL: ${{ secrets.GARMIN_ACCOUNT_EMAIL }}
+        run: |
+          if [ -n "$KEY" ] && [ -n "$EMAIL" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "Garmin isn't set up yet, so there's nothing to do."; fi
+
+      - uses: actions/checkout@v4
+        if: steps.setup.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.setup.outputs.ready == 'true'
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: scripts/package-lock.json
+
+      - name: Install script dependencies
+        if: steps.setup.outputs.ready == 'true'
+        working-directory: scripts
+        run: npm ci
+
+      - name: Write Firebase service account key
+        if: steps.setup.outputs.ready == 'true'
+        working-directory: scripts
+        env:
+          KEY_B64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY_B64 }}
+        run: echo "$KEY_B64" | base64 -d > serviceAccountKey.json
+
+      - name: Sync
+        if: steps.setup.outputs.ready == 'true'
+        working-directory: scripts
+        env:
+          GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_PERSONAL_API_KEY }}
+          GARMIN_ACCOUNT_EMAIL: ${{ secrets.GARMIN_ACCOUNT_EMAIL }}
+        run: node sync-garmin.js

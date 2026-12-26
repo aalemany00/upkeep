@@ -644,6 +644,18 @@ the point Chris's Unit 3 feedback asked to mark.
   separate browser. That showed the same stale page I'd seen, and caught a
   shortcut in its first try that still missed some updates.
 
+## 2026-12-26 — Garmin import
+
+- Asked if Upkeep could read from Apple Health and Garmin and send data back.
+  Claude looked it up: Garmin now gives people a personal key for their own
+  data, but it can only read. Apple Health would need an iPhone shortcut.
+- Decided to build Garmin first. Steps, sleep, weight and cardio come in about
+  every half hour. Anything I log myself is used instead, and a Garmin entry
+  I delete stays deleted. Lifting is left out because I log sets in Fitness.
+- Tested with a stand-in for Garmin and made-up data, because the key is
+  mine to create. Not yet tried with my real Garmin account.
+- Also removed an empty gap in the Log tab's date box on phones.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from
