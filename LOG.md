@@ -620,6 +620,19 @@ the point Chris's Unit 3 feedback asked to mark.
 - A mistake testing caught: the job's safety check, meant to block private
   network addresses, was blocking every normal address too.
 
+## 2026-12-26 — Date and time boxes sticking out on my iPhone
+
+- Sent two screenshots: the calendar's date boxes and the Sleep card's time
+  boxes ran past their frames on my phone.
+- Claude had "fixed" this twice in November by giving the boxes more room.
+  That was the wrong cause. Measuring my screenshots showed every box was too
+  wide by exactly its own padding and border, which means iPhone Safari
+  ignores one sizing rule for these boxes.
+- This time it reproduced the problem by forcing that behavior in the test
+  browser, then fixed all 8 date and time boxes in one place.
+- Also fixed the coach's head being cut off in the phone header, and the
+  "Workout plan" title being unreadable in dark mode.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from

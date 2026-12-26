@@ -701,3 +701,10 @@
   #app .pixel-coach-art[data-coach-format="cutout"],
   #onboarding-screen .pixel-coach-art[data-coach-format="cutout"] {animation:none!important;}
 }
+/* The phone header is shorter than the full-size avatar, which cut the top
+   of the coach's head off. */
+#app .topbar .sidebar-avatar-face {
+  width:44px;
+  height:44px;
+}
+#app .topbar .sidebar-avatar { margin-bottom:0; }
