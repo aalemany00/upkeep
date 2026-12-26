@@ -595,6 +595,16 @@ the point Chris's Unit 3 feedback asked to mark.
   suggestions, deleting an account left some data behind, and leaving the
   app open overnight kept logging to yesterday.
 
+## 2026-12-26 — Keeping My meals short
+
+- Asked what happens when I've saved too many meals. The list showed 8 and
+  then one long unsearchable list.
+- Went with a search box (shows up past 8 meals), a star to keep favorites
+  at the top, and newest-used first after that. Decided against folders,
+  because I'd have to sort every meal myself.
+- Also had Claude delete what was left in Firebase from 6 old accounts that
+  no longer had a login.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from

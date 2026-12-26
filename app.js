@@ -3182,6 +3182,8 @@ const foodView = createFoodView({
     const ref = id ? userDoc("foods", id) : doc(collection(db, "users", currentUid, "foods"));
     setDoc(ref, { ...food, updatedAt: Timestamp.now() }, { merge: true }).catch(logError("save that food"));
   },
+  // Leaves updatedAt alone, since that's what "recent" goes by.
+  pinFood: (id, pinned) => setDoc(userDoc("foods", id), { pinned }, { merge: true }).catch(logError("pin that food")),
   deleteFood: (id) => deleteDoc(userDoc("foods", id)).catch(logError("delete that food")),
   sendRequest: sendCoachRequest,
   dismissRequest: (id) => setDoc(userDoc("coachRequests", id), { dismissed: true }, { merge: true }).catch(logError("clear that estimate")),

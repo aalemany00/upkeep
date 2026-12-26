@@ -15,6 +15,7 @@ const STARTING_MEALS = [
   { id: "snack1", label: "Snack 1", category: "snack" },
   { id: "snack2", label: "Snack 2", category: "snack" }
 ];
+const MEALS_SHOWN = 8; // before "Show all" and the search box
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const round1 = (n) => Math.round(n * 10) / 10;
 const macros = (calories, protein) => `${Math.round(calories || 0)} kcal, ${round1(protein || 0)}g protein`;
@@ -31,6 +32,7 @@ export function createFoodView(ctx) {
   let editor = null;
   let results = [];     // last search results, for the picker buttons
   let showAllMeals = false;
+  let mealSearch = "";
 
   // -------------------------------------------------------------------
   // Diet data
@@ -117,7 +119,7 @@ export function createFoodView(ctx) {
 
   function pickListHtml() {
     const meal = dietMeals().find((m) => m.id === editor.where);
-    const mine = ctx.savedMeals();
+    const mine = sortedMeals();
     const option = (f, kind) => `<option value="${kind}:${esc(f.id)}">${esc(f.name)} (${macros(f.calories, f.protein)})</option>`;
     return `
       <label class="small">Pick one
@@ -322,17 +324,33 @@ export function createFoodView(ctx) {
       .slice(0, 6);
   }
 
+  // Pinned first, then whatever was logged (or saved) most recently, so meals
+  // you've stopped eating sink without having to be deleted.
+  function sortedMeals() {
+    const last = new Map();
+    for (const e of ctx.entries()) {
+      if (e.type !== "food" || !e.name) continue;
+      const key = e.name.replace(/ \(×[\d.]+\)$/, "").trim().toLowerCase(); // "Shake (×2)" is still Shake
+      last.set(key, Math.max(last.get(key) || 0, e.createdAt?.toMillis?.() || 0));
+    }
+    const recent = (m) => Math.max(last.get(m.name.trim().toLowerCase()) || 0, m.updatedAt?.toMillis?.() || 0);
+    return [...ctx.savedMeals()].sort((a, b) => !!b.pinned - !!a.pinned || recent(b) - recent(a) || a.name.localeCompare(b.name));
+  }
+
   function myMealsHtml() {
-    const used = new Map();
-    for (const e of ctx.entries()) if (e.type === "food" && e.name) used.set(e.name.trim().toLowerCase(), (used.get(e.name.trim().toLowerCase()) || 0) + 1);
-    const count = (m) => used.get(m.name.trim().toLowerCase()) || 0;
-    const mine = [...ctx.savedMeals()].sort((a, b) => count(b) - count(a) || a.name.localeCompare(b.name));
-    const shown = showAllMeals ? mine : mine.slice(0, 8);
+    const mine = sortedMeals();
+    const words = mine.length > MEALS_SHOWN ? mealSearch.toLowerCase().split(/\s+/).filter(Boolean) : [];
+    const found = words.length ? mine.filter((m) => { const text = `${m.name} ${m.serving || ""}`.toLowerCase(); return words.every((w) => text.includes(w)); }) : mine;
+    // The one being edited stays on screen whatever the search or order.
+    const shown = found.filter((m, i) => showAllMeals || i < MEALS_SHOWN);
+    const editing = editor?.where === "meals" && editor.id ? mine.find((m) => m.id === editor.id) : null;
+    if (editing && !shown.includes(editing)) shown.unshift(editing);
     const frequent = frequentFoods();
     const row = (m) => (editor?.where === "meals" && editor.id === m.id
       ? `<li class="food-editing">${editorHtml()}</li>`
       : `
         <li class="entry-row food-row">
+          <button type="button" class="pin-btn" data-do="pin-mine" data-food="${esc(m.id)}" aria-pressed="${!!m.pinned}" aria-label="Keep ${esc(m.name)} at the top" title="Keep at the top">${m.pinned ? "★" : "☆"}</button>
           <span><strong>${esc(m.name)}</strong><span class="entry-meta">${macros(m.calories, m.protein)}${m.serving ? `. ${esc(m.serving)}` : ""}</span></span>
           <span class="row food-row-actions">
             <input type="number" inputmode="decimal" min="0.25" step="0.25" value="1" data-qty="${esc(m.id)}" aria-label="Servings of ${esc(m.name)}" />
@@ -343,8 +361,10 @@ export function createFoodView(ctx) {
         </li>`);
     return `
       ${editor?.where === "meals" && !editor.id ? editorHtml() : `<button type="button" class="btn small" data-do="new-mine">+ New meal</button>`}
+      ${mine.length > MEALS_SHOWN ? `<input type="search" class="food-search" data-meal-search value="${esc(mealSearch)}" placeholder="Search your ${mine.length} meals" aria-label="Search My meals" />` : ""}
+      ${words.length && !found.length ? `<p class="subtle small">No saved meal matches that.</p>` : ""}
       ${mine.length ? `<ul class="entry-list food-list">${shown.map(row).join("")}</ul>` : `<p class="subtle small">Save anything you eat often and log it again in one tap. It follows your account to every device.</p>`}
-      ${mine.length > shown.length ? `<button type="button" class="link-btn" data-do="all-mine">Show all ${mine.length}</button>` : ""}
+      ${found.length > MEALS_SHOWN ? `<button type="button" class="link-btn" data-do="all-mine">${showAllMeals ? "Show fewer" : `Show all ${found.length}`}</button>` : ""}
       ${frequent.length ? `
         <div class="food-frequent">
           <h3>You log these a lot</h3>
@@ -398,7 +418,17 @@ export function createFoodView(ctx) {
         </li>`).join("")
       : `<li class="entry-row subtle">Nothing logged yet${ctx.isToday() ? " today" : ""}.</li>`;
     // "You log these a lot" comes from the same entries.
-    if (!editor) mealsEl.innerHTML = ctx.uid() ? myMealsHtml() : "";
+    if (!editor) renderMyMeals();
+  }
+
+  // Redraws when data arrives too, so someone typing a search keeps their place.
+  function renderMyMeals() {
+    const active = document.activeElement;
+    const caret = active?.dataset?.mealSearch !== undefined ? active.selectionStart : null;
+    mealsEl.innerHTML = ctx.uid() ? myMealsHtml() : "";
+    const search = caret === null ? null : mealsEl.querySelector("[data-meal-search]");
+    search?.focus({ preventScroll: true });
+    search?.setSelectionRange(caret, caret);
   }
 
   function render() {
@@ -408,7 +438,7 @@ export function createFoodView(ctx) {
     const field = active?.closest?.(".food-editor") ? active.dataset.f : null;
     const caret = field && active.type !== "number" ? active.selectionStart : null;
     dietEl.innerHTML = ctx.dietReady() && ctx.foodCatalog().length ? dietHtml() : `<p class="subtle">Loading your Diet...</p>`;
-    mealsEl.innerHTML = myMealsHtml();
+    renderMyMeals();
     renderRequests();
     renderEntries();
     if (field) {
@@ -450,7 +480,8 @@ export function createFoodView(ctx) {
     "edit-mine": (btn) => openEditor("meals", mine(btn)),
     "delete-mine"(btn) { const m = mine(btn); if (confirm(`Delete ${m.name} from My meals? What you already logged stays.`)) ctx.deleteFood(m.id); },
     "log-mine"(btn) { log(mine(btn), mealsEl.querySelector(`[data-qty="${CSS.escape(btn.dataset.food)}"]`)?.value); },
-    "all-mine"() { showAllMeals = true; render(); },
+    "all-mine"() { showAllMeals = !showAllMeals; renderMyMeals(); },
+    "pin-mine"(btn) { const m = mine(btn); ctx.pinFood(m.id, !m.pinned); },
     "keep-frequent": (btn) => keepFood(frequentFoods()[Number(btn.dataset.i)], "history"),
     "keep-all": () => frequentFoods().forEach((f) => keepFood(f, "history")),
     "keep-entry": (btn) => keepFood(entry(btn), "history"),
@@ -492,6 +523,7 @@ export function createFoodView(ctx) {
   });
   view.addEventListener("input", (e) => {
     const t = e.target;
+    if (t.dataset.mealSearch !== undefined) { mealSearch = t.value; renderMyMeals(); return; }
     if (!editor) return;
     if (t.dataset.f === "keep") editor.keep = t.checked;
     else if (t.dataset.f) {
@@ -523,5 +555,5 @@ export function createFoodView(ctx) {
     }
   });
 
-  return { render, renderEntries, renderRequests, reset() { editor = null; results = []; showAllMeals = false; render(); } };
+  return { render, renderEntries, renderRequests, reset() { editor = null; results = []; showAllMeals = false; mealSearch = ""; render(); } };
 }

@@ -1077,7 +1077,10 @@ select {
 .food-editing { list-style: none; border: 1px solid var(--accent); border-radius: 10px; padding: 12px; }
 .food-list { margin-top: 12px; }
 .food-row { gap: 10px; flex-wrap: wrap; }
-.food-row > span:first-child { flex: 1 1 180px; min-width: 0; }
+.food-row > span:not(.row) { flex: 1 1 180px; min-width: 0; }
+.food-search { margin-top: 12px; }
+.pin-btn { flex: 0 0 auto; width: 36px; height: 36px; padding: 0; border: 0; background: none; color: var(--subtle); font-size: 1.3em; line-height: 1; cursor: pointer; }
+.pin-btn[aria-pressed="true"] { color: var(--accent); }
 .food-row .entry-meta, .food-frequent .entry-meta { display: block; margin-top: 2px; }
 .food-row-actions { align-items: center; flex: 0 0 auto; margin-left: auto; }
 .food-row-actions input { width: 62px; padding: 6px 8px; }

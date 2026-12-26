@@ -1162,6 +1162,11 @@ one rep range. `SPLIT_ALGO_VERSION` is 6, so default exercises were redone.
 under 600 KB, stored on the request, and deleted once answered (there's no
 Firebase Storage on the free plan).
 
+My meals shows 8 (`MEALS_SHOWN`), then a "Show all" toggle and a search box.
+Order is `sortedMeals()`: `pinned`, then the later of last logged and
+`updatedAt`. Pinning doesn't touch `updatedAt`. "Last logged" only sees the
+newest 400 entries, so older use falls back to when the meal was saved.
+
 **Coach.** See `CLAUDE.md` for the split between model and code.
 `coach-ask.yml` runs twice an hour and checks the queue before installing
 Claude. GitHub often starts scheduled jobs late, so expect hours, not
