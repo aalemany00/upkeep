@@ -20,9 +20,9 @@ export function connect() {
 
 // The app stores days as the user's own local date. GitHub's machines run on
 // UTC, where a Pacific evening is already tomorrow.
-const TIMEZONE = process.env.COACH_TIMEZONE || "America/Los_Angeles";
-export function localNow() {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" })
+export const DEFAULT_TIMEZONE = process.env.COACH_TIMEZONE || "America/Los_Angeles";
+export function localNow(timeZone = DEFAULT_TIMEZONE) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" })
     .formatToParts(new Date()).map((p) => [p.type, p.value]));
   return { dateKey: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
 }

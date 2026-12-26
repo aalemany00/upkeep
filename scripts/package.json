@@ -6,9 +6,11 @@
   "description": "Local-only helper scripts for the Upkeep app (not deployed with the static site).",
   "scripts": {
     "coach-note": "node coach-note.js",
-    "coach-ask": "node coach-ask.js"
+    "coach-ask": "node coach-ask.js",
+    "sync-calendars": "node sync-calendars.js"
   },
   "dependencies": {
-    "firebase-admin": "^12.6.0"
+    "firebase-admin": "^12.6.0",
+    "ical.js": "^2.2.1"
   }
 }

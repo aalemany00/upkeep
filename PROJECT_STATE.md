@@ -207,7 +207,7 @@ external calendars pulled in too.
   to the exercises and sets logged that day — so you can see what you did
   right from the calendar without switching tabs. If it's only scheduled
   (not yet logged), it says to go log it in the Gym tab instead.
-- **Imported calendar feeds**: paste a Google/Outlook/Apple Calendar iCal or
+- **Imported calendar feeds** (how it's fetched and parsed changed, see 2p): paste a Google/Outlook/Apple Calendar iCal or
   webcal feed URL ("Imported calendars" panel) → `calendar.js`'s `parseICS`
   parses VEVENT blocks (title, start/end, all-day vs. timed, UID; RRULE
   recurring events are flagged `recurring: true` but **not expanded** — only
@@ -1188,6 +1188,28 @@ Pacific by default), covers 7 full days, and skips a week already reviewed.
 `meta/diet`, `meta/exercisePrefs` (`byId`, `pins`, `custom`), and top-level
 `coachUsage/{dateKey}` (scripts only). None need a rules deploy.
 
+### 2p. Calendar import moved to a scheduled job (2026-12-26)
+
+**Replaces the CORS relays and the browser ICS parser** described in the
+calendar section above. All four relays had stopped working for the live
+origin, and they saw every private calendar link.
+
+- The app only saves a `calendarFeeds` doc (link, name, color, `timeZone`).
+  "Sync" sets `syncRequestedAt`.
+- `scripts/sync-calendars.js` (`sync-calendars.yml`, twice an hour) syncs a
+  calendar when it's new, asked for, or last tried over 3 hours ago. It
+  writes `lastTriedAt`, `lastSyncedAt`, `lastSyncError`, `eventCount` and
+  `contentHash`, which skips the writes when nothing changed.
+- `scripts/lib/ics.js` parses with `ical.js`: repeats, changed and cancelled
+  dates, time zones. Window is 31 days back to 365 ahead, 400 events per
+  calendar. Repeats have `externalUid` = `uid_date`.
+- Events edited in the app keep `userEdited`. Deleting an imported event sets
+  `hidden` as well, so a sync can't bring it back. The app filters those out.
+- Links come from any user and the job holds the admin key, so only public
+  https addresses are allowed, checked again on every redirect. Logs are
+  public, so links, names and events are never printed.
+- Test one account with `ONLY_USER=<uid> node sync-calendars.js`.
+
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 
 A second AI tool opened its own PR against this repo (not Claude Code) —
@@ -2081,7 +2103,8 @@ dev-server.js           # local static server (see Dev environment below)
 scripts/
   coach-note.js         # the weekly AI review, see scripts/README.md
   coach-ask.js          # answers questions and meal photos sent from the app
-  lib/                  # claude.js (no-tools runner), data.js (loading + facts)
+  sync-calendars.js     # copies imported calendars into the app (2p), no AI
+  lib/                  # claude.js (no-tools runner), data.js (loading + facts), ics.js
   refresh-catalog.js    # cleans up and extends exercises.json, safe to re-run
   seed-exercises.js     # one-time (re-runnable) catalog builder from wger.de; exports classify()
   reclassify-exercises.js  # re-applies classify() to the existing catalog in place, no live fetch

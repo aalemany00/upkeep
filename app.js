@@ -15,7 +15,7 @@ import { createFoodView } from "./food.js";
 import { createCoachDesk } from "./coach-desk.js";
 import { esc } from "./ui.js";
 import { computeDailyGoals, GOAL_LABELS } from "./nutrition.js";
-import { parseICS, normalizeFeedUrl, occursOnDate, isEventExpired, generateRecurrenceDates, DEFAULT_EVENT_COLOR, DEFAULT_FEED_COLOR, GYM_EVENT_COLOR } from "./calendar.js";
+import { normalizeFeedUrl, occursOnDate, isEventExpired, generateRecurrenceDates, DEFAULT_EVENT_COLOR, DEFAULT_FEED_COLOR, GYM_EVENT_COLOR } from "./calendar.js";
 import { CARDIO_WARMUP, CARDIO_COOLDOWN, DAILY_STRETCH_ROUTINE } from "./warmups.js";
 import { COACH_AVATARS, coachAvatarById } from "./coach-avatars.js";
 import { icon, progressRingSvg, mountainIllustrationSvg } from "./icons.js";
@@ -739,9 +739,10 @@ function subscribeAll(uid) {
     coachDesk.render();
   });
 
-  const eventsQuery = query(collection(db, "users", uid, "calendarEvents"), orderBy("dateKey", "desc"), limit(500));
+  const eventsQuery = query(collection(db, "users", uid, "calendarEvents"), orderBy("dateKey", "desc"), limit(2000));
   watch(eventsQuery, (snap) => {
-    calendarEvents = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    // "hidden" is an imported event deleted here; see the delete button.
+    calendarEvents = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((e) => !e.hidden);
     renderDashCalendar();
     renderDashDayPanel();
     renderGymCardioEntries();
@@ -1590,49 +1591,10 @@ function renderWeeklyActivityChart() {
 // scheduled/logged gym days as a read-only entry so it's the one place to
 // see everything going on, per Adrian's ask.
 //
-// No backend: an imported feed is fetched through a public CORS relay
-// (api.allorigins.win) since calendar providers don't set CORS headers for
-// arbitrary browser fetches — this is a real third-party dependency (could
-// go down or rate-limit) and the feed URL is sent to it on every sync, not
-// just to Firestore. One-way (reads events in, never writes back to the
-// source calendar). RRULE (recurring events) isn't expanded — a recurring
-// event shows only its first occurrence, flagged "(recurring)" in the UI
-// rather than silently wrong. See calendar.js for the actual parsing.
+// Browsers can't read calendar links directly, so this file only saves the
+// link. scripts/sync-calendars.js, run by GitHub on a schedule, reads it and
+// writes the events. One-way: nothing goes back to the source calendar.
 // ---------------------------------------------------------------------
-// Free public CORS relays are individually flaky (seen both real outages
-// and relays that return a non-2xx status code while still delivering a
-// perfectly good body) — tried in order, first one whose response actually
-// looks like an ICS file wins, rather than trusting any single relay or its
-// HTTP status code alone. corsfix.com confirmed working (tested live against
-// a real Canvas feed) and listed first; the rest are fallbacks in case it's
-// ever down or rate-limited (60 req/10min on its free tier) — note it wants
-// the target URL appended raw, not percent-encoded, unlike the others.
-const CORS_RELAYS = [
-  (url) => `https://proxy.corsfix.com/?${url}`,
-  (url) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
-  (url) => `https://cors.eu.org/${url}`,
-  (url) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}`
-];
-
-async function fetchViaCorsRelay(url) {
-  const errors = [];
-  for (const buildRelayUrl of CORS_RELAYS) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    try {
-      const res = await fetch(buildRelayUrl(url), { signal: controller.signal });
-      const text = await res.text();
-      if (text.includes("BEGIN:VCALENDAR")) return text;
-      errors.push(`relay returned no calendar data (HTTP ${res.status})`);
-    } catch (err) {
-      errors.push(String(err.message || err));
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-  throw new Error(`all calendar relays failed — ${errors.join("; ")}`);
-}
-
 function gymEventForDate(dateKey) {
   const existing = logForDate(dateKey);
   const scheduled = scheduledDayTypeFor(dateKey);
@@ -1877,7 +1839,7 @@ function wireEventForm(prefix, container) {
     const id = form.dataset.id;
     if (id) {
       // Edits to a feed-imported event stick — the next sync won't clobber
-      // a manual correction (see syncFeed's userEdited check below).
+      // a manual correction (sync-calendars.js skips userEdited ones).
       await setDoc(doc(db, "users", currentUid, "calendarEvents", id), {
         ...fields, dateKey: startKey, endDateKey: endKey, userEdited: true
       }, { merge: true });
@@ -1946,7 +1908,7 @@ function renderDashDayPanel() {
             <span>
               <span class="cal-dot" style="background:${e.color || DEFAULT_EVENT_COLOR}"></span>
               <strong>${esc(e.title)}</strong>
-              ${e.recurring ? `<span class="subtle small">(recurring)</span>` : ""}
+              ${e.recurring ? `<span class="subtle small">(repeats)</span>` : ""}
               ${timeLabel ? `<span class="subtle small"> — ${timeLabel}</span>` : ""}
               ${e.notes ? `<br/><span class="subtle small">${esc(e.notes)}</span>` : ""}
               ${e.gym
@@ -1978,7 +1940,10 @@ function renderDashDayPanel() {
   el.querySelectorAll("[data-delete-event]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!currentUid) return;
-      await deleteDoc(doc(db, "users", currentUid, "calendarEvents", btn.dataset.deleteEvent));
+      const ref = doc(db, "users", currentUid, "calendarEvents", btn.dataset.deleteEvent);
+      // An imported event is hidden instead, or the next sync would bring it back.
+      const imported = calendarEvents.find((e) => e.id === btn.dataset.deleteEvent)?.source === "feed";
+      await (imported ? setDoc(ref, { hidden: true, userEdited: true }, { merge: true }) : deleteDoc(ref));
       if (editingEventId === btn.dataset.deleteEvent) editingEventId = null;
     });
   });
@@ -2010,16 +1975,18 @@ function renderCalendarFeeds() {
   if (!el) return;
   el.innerHTML = calendarFeeds.length
     ? calendarFeeds.map((f) => {
-        const status = f.lastSyncError
-          ? `<span class="error small">Sync failed: ${f.lastSyncError}</span>`
-          : f.lastSyncedAt
-            ? `<span class="subtle small">Last synced ${f.lastSyncedAt.toDate().toLocaleString()}</span>`
-            : `<span class="subtle small">Never synced</span>`;
+        const waiting = !f.lastTriedAt || (f.syncRequestedAt?.toMillis?.() || 0) > f.lastTriedAt.toMillis();
+        const synced = f.lastSyncedAt ? `Last synced ${f.lastSyncedAt.toDate().toLocaleString()}${f.eventCount != null ? `, ${f.eventCount} event${f.eventCount === 1 ? "" : "s"}` : ""}.` : "";
+        const status = waiting
+          ? `<span class="subtle small">Waiting to sync. This can take a few hours. ${synced}</span>`
+          : f.lastSyncError
+            ? `<span class="error small">${esc(f.lastSyncError)}</span>`
+            : `<span class="subtle small">${synced}</span>`;
         return `
           <li class="entry-row">
             <span>
               <span class="cal-dot" style="background:${f.color || DEFAULT_FEED_COLOR}"></span>
-              <strong>${f.label}</strong><br/>${status}
+              <strong>${esc(f.label)}</strong><br/>${status}
             </span>
             <span class="row" style="gap:6px;">
               <button type="button" class="btn ghost small" data-sync-feed="${f.id}">Sync</button>
@@ -2030,16 +1997,26 @@ function renderCalendarFeeds() {
     : `<p class="subtle small">No calendars imported yet.</p>`;
 
   el.querySelectorAll("[data-sync-feed]").forEach((btn) => {
-    btn.addEventListener("click", () => syncFeed(btn.dataset.syncFeed));
+    btn.addEventListener("click", () => {
+      if (!currentUid) return;
+      setDoc(doc(db, "users", currentUid, "calendarFeeds", btn.dataset.syncFeed), { syncRequestedAt: Timestamp.now(), timeZone: deviceTimeZone() }, { merge: true })
+        .catch(logError("ask for a sync"));
+    });
   });
   el.querySelectorAll("[data-remove-feed]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!currentUid) return;
       const feedId = btn.dataset.removeFeed;
-      const batch = writeBatch(db);
-      calendarEvents.filter((e) => e.feedId === feedId).forEach((e) => batch.delete(doc(db, "users", currentUid, "calendarEvents", e.id)));
-      batch.delete(doc(db, "users", currentUid, "calendarFeeds", feedId));
-      await batch.commit();
+      if (!confirm("Remove this calendar and all of its events from Upkeep?")) return;
+      // The calendar goes first, so a sync running right now can't add more.
+      const uid = currentUid;
+      await deleteDoc(doc(db, "users", uid, "calendarFeeds", feedId));
+      const events = await getDocs(query(collection(db, "users", uid, "calendarEvents"), where("feedId", "==", feedId)));
+      for (let i = 0; i < events.docs.length; i += 400) {
+        const batch = writeBatch(db);
+        events.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
     });
   });
 }
@@ -2053,57 +2030,17 @@ document.getElementById("ecal-feed-form")?.addEventListener("submit", async (e) 
     url: normalizeFeedUrl(data.get("url")),
     color: data.get("color") || DEFAULT_FEED_COLOR,
     createdAt: Timestamp.now(),
+    timeZone: deviceTimeZone(),
     lastSyncedAt: null,
     lastSyncError: null
   };
-  const docRef = await addDoc(collection(db, "users", currentUid, "calendarFeeds"), newFeed);
+  await addDoc(collection(db, "users", currentUid, "calendarFeeds"), newFeed);
   e.target.reset();
-  // Sync immediately using what we just wrote, rather than looking it up in
-  // calendarFeeds — the live listener that populates that array hasn't
-  // necessarily delivered this new doc yet (confirmed by testing: the
-  // lookup silently missed and no sync ever ran).
-  syncFeed(docRef.id, newFeed);
 });
 
-async function syncFeed(feedId, feedOverride) {
-  if (!currentUid) return;
-  const feed = feedOverride || calendarFeeds.find((f) => f.id === feedId);
-  if (!feed) return;
-  const feedRef = doc(db, "users", currentUid, "calendarFeeds", feedId);
-  try {
-    const text = await fetchViaCorsRelay(feed.url);
-    const parsed = parseICS(text);
-
-    const existing = calendarEvents.filter((e) => e.feedId === feedId);
-    const existingByUid = new Map(existing.map((e) => [e.externalUid, e]));
-    const parsedUids = new Set(parsed.map((p) => p.externalUid));
-
-    const batch = writeBatch(db);
-    for (const p of parsed) {
-      const prior = existingByUid.get(p.externalUid);
-      if (prior) {
-        // A manual edit after import sticks — don't clobber it on resync.
-        if (prior.userEdited) continue;
-        batch.set(doc(db, "users", currentUid, "calendarEvents", prior.id), {
-          ...p, feedId, source: "feed", color: feed.color
-        }, { merge: true });
-      } else {
-        batch.set(doc(collection(db, "users", currentUid, "calendarEvents")), {
-          ...p, feedId, source: "feed", color: feed.color, createdAt: Timestamp.now()
-        });
-      }
-    }
-    // Drop events this feed no longer has, unless the user edited them.
-    for (const e of existing) {
-      if (!parsedUids.has(e.externalUid) && !e.userEdited) {
-        batch.delete(doc(db, "users", currentUid, "calendarEvents", e.id));
-      }
-    }
-    batch.set(feedRef, { lastSyncedAt: Timestamp.now(), lastSyncError: null }, { merge: true });
-    await batch.commit();
-  } catch (err) {
-    await setDoc(feedRef, { lastSyncError: String(err.message || err) }, { merge: true });
-  }
+// Tells the sync job which clock to show event times in.
+function deviceTimeZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
 }
 
 // Public holidays via date.nager.at — free, no key, and (confirmed live)
@@ -2192,7 +2129,7 @@ function formatSleepHours(hours) {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-document.querySelectorAll(".log-form").forEach((form) => {
+document.querySelectorAll(".log-form[data-type]").forEach((form) => {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const type = form.dataset.type;

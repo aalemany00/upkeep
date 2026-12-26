@@ -1,0 +1,45 @@
+name: Sync imported calendars
+
+# Reads the calendar links people added in the app (scripts/sync-calendars.js)
+# and copies the events in. No AI. Same Firebase secret as the coach jobs.
+#
+# GitHub runs scheduled jobs when it has room, which can be well after the
+# time below. To sync right away, use "Run workflow" on the Actions tab.
+on:
+  schedule:
+    - cron: "22,52 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-calendars
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: scripts/package-lock.json
+
+      - name: Install script dependencies
+        working-directory: scripts
+        run: npm ci
+
+      - name: Write Firebase service account key
+        working-directory: scripts
+        env:
+          KEY_B64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY_B64 }}
+        run: echo "$KEY_B64" | base64 -d > serviceAccountKey.json
+
+      - name: Sync
+        working-directory: scripts
+        run: node sync-calendars.js

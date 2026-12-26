@@ -119,6 +119,17 @@ Every answer uses your own Claude Code allowance. Limits are at the top of
 `coach-ask.js`: 5 a day per person, 25 a day for everyone. To switch it off,
 disable the workflow on the Actions tab.
 
+## Imported calendars
+
+```bash
+node sync-calendars.js       # copy events from people's calendar links
+```
+
+`.github/workflows/sync-calendars.yml` runs it twice an hour and only needs
+the Firebase secret. No AI is involved. Each calendar is read every 3 hours,
+or sooner if someone taps Sync. For an update right away, use **Run workflow**
+on the Actions tab.
+
 ## Exercise catalog
 
 ```bash
