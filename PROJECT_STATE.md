@@ -1242,8 +1242,7 @@ through that cache, so an update could show old styling with new code.
 
 `scripts/sync-garmin.js` (network, database) and `scripts/lib/garmin.js`
 (pure mapping and planning), run by `sync-garmin.yml` twice an hour. Plain
-code, no AI. **Built against Garmin's docs and a stand-in server; not yet run
-against the real service.**
+code, no AI. Running against the real service since 2026-12-26.
 
 - Uses the Personal API: read-only, one person's own data. The account is
   fixed by the `GARMIN_ACCOUNT_EMAIL` secret, not by anything in the app, so
@@ -1255,6 +1254,14 @@ against the real service.**
 - The person's own entry wins for that day. A deleted Garmin entry goes in
   `meta/garmin.skip`. Replacing one from the Dashboard does not
   (`removeEntry(id, { replacing: true })`).
+- Multisport recordings are wrappers. Their parts are read instead
+  (`excludeChildren=false`), so a gym visit gives its treadmill run and not
+  95 minutes of "Other". Raise `VERSION` in `sync-garmin.js` after changing
+  `readGarmin`, or older days keep the old result.
+- `meta/garmin.found` (how much Garmin returned) and `.latest` (its newest
+  values) are there for debugging without printing health data in public logs.
+- Garmin only counts steps while the watch is worn. Adrian often doesn't, so
+  days they don't type steps can show a few hundred.
 - Garmin's active calories include workouts, so cardio calories are taken off
   the steps entry. `meta/garmin` also holds the status shown in Settings.
 - Don't put anything inside `.stat-card-label`: `pixel-theme.js` finds each

@@ -19,6 +19,9 @@ const EMAIL = (process.env.GARMIN_ACCOUNT_EMAIL || "").trim();
 const FIRST_DAYS = 28; // Garmin's limits are 28 to 31 days a request
 const USUAL_DAYS = 7;  // a watch can take days to upload
 
+// Raise this when readGarmin changes, so the next run redoes the full 28 days.
+const VERSION = 2;
+
 class GarminError extends Error {} // a message that's safe to show
 
 if (!KEY || !EMAIL) {
@@ -49,7 +52,7 @@ try {
   const before = (await status.get()).data() || {};
   const to = localNow().dateKey;
   const last = before.lastSyncedAt?.toMillis?.();
-  const days = last ? Math.min(FIRST_DAYS, Math.max(USUAL_DAYS, Math.ceil((Date.now() - last) / 86400000) + 2)) : FIRST_DAYS;
+  const days = last && before.version === VERSION ? Math.min(FIRST_DAYS, Math.max(USUAL_DAYS, Math.ceil((Date.now() - last) / 86400000) + 2)) : FIRST_DAYS;
   const from = shiftKey(to, -(days - 1));
 
   const token = (await call("/personalapitoken-service/personal-api/personal-api-key/token", { method: "POST", authorization: `ApiKey ${KEY}` })).trim();
@@ -59,10 +62,11 @@ try {
     try { return text ? JSON.parse(text) : null; } catch { throw new GarminError("Garmin's reply couldn't be read. It will be tried again."); }
   };
   const wanted = {
+    steps: `/usersummary-service/stats/steps/daily/${from}/${to}`,
     summaries: `/usersummary-service/v2/dailysummaries?startDate=${from}&endDate=${to}`,
     sleep: `/sleep-service/sleep/dailySleepSummariesByDate?startDate=${from}&endDate=${to}`,
     weight: `/weight-service/weight/range/${from}/${to}?includeAll=false`,
-    activities: `/activitylist-service/activities/search/activities?start=0&limit=200&startDate=${from}&endDate=${to}`
+    activities: `/activitylist-service/activities/search/activities?start=0&limit=200&excludeChildren=false&startDate=${from}&endDate=${to}`
   };
   const names = Object.keys(wanted);
   const results = await Promise.allSettled(names.map((n) => read(wanted[n])));
@@ -73,13 +77,19 @@ try {
   const activitiesRead = Array.isArray(data.activities) && data.activities.length < 200;
 
   const existing = (await user.collection("entries").where("dateKey", ">=", from).where("dateKey", "<=", to).get()).docs.map((d) => ({ ...d.data(), id: d.id }));
-  const { writes, deletes } = planChanges(readGarmin(data), existing, { skip: before.skip, from, to, activitiesRead });
+  const incoming = readGarmin(data);
+  const { writes, deletes } = planChanges(incoming, existing, { skip: before.skip, from, to, activitiesRead });
 
   const batch = db.batch();
   for (const w of writes) batch.set(user.collection("entries").doc(w.id), { ...w.fields, createdAt: Timestamp.fromMillis(w.at) });
   for (const id of deletes) batch.delete(user.collection("entries").doc(id));
-  const label = { summaries: "steps", sleep: "sleep", weight: "weight", activities: "workouts" };
-  batch.set(status, { lastTriedAt: Timestamp.now(), error: failed.length ? `Couldn't read ${failed.map((n) => label[n]).join(" or ")} this time.` : null, ...(!failed.length && { lastSyncedAt: Timestamp.now() }) }, { merge: true });
+  const label = { steps: "steps", summaries: "calories", sleep: "sleep", weight: "weight", activities: "workouts" };
+  // Kept in the account, not printed: tells a gap in Garmin from a bug here.
+  const found = { days, summaries: data.summaries?.data?.length ?? 0, activities: data.activities?.length ?? 0 };
+  for (const g of incoming) found[g.type] = (found[g.type] || 0) + 1;
+  const latest = {};
+  for (const g of incoming) if (!latest[g.type] || g.dateKey > latest[g.type].dateKey) latest[g.type] = { dateKey: g.dateKey, ...g.fields };
+  batch.set(status, { found, latest, lastTriedAt: Timestamp.now(), error: failed.length ? `Couldn't read ${failed.map((n) => label[n]).join(" or ")} this time.` : null, ...(!failed.length && { lastSyncedAt: Timestamp.now(), version: VERSION }) }, { merge: true });
   await batch.commit();
   console.log(`Synced ${days} days: ${writes.length + deletes.length} changes${failed.length ? `, ${failed.length} of ${names.length} parts failed` : ""}.`);
 } catch (err) {
