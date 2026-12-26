@@ -633,6 +633,17 @@ the point Chris's Unit 3 feedback asked to mark.
 - Also fixed the coach's head being cut off in the phone header, and the
   "Workout plan" title being unreadable in dark mode.
 
+## 2026-12-26 — New versions load right away
+
+- The iPhone fix looked like it hadn't worked. My phone was just still
+  showing the old version, and a few minutes later it was fine.
+- Had Claude make updates load right away. The app now checks when it opens
+  and when I come back to it. It switches by itself if I haven't touched
+  anything, and shows a Reload button if I have, so I don't lose typing.
+- Claude practiced real updates from the old version to the new one in a
+  separate browser. That showed the same stale page I'd seen, and caught a
+  shortcut in its first try that still missed some updates.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from

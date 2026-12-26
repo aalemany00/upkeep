@@ -1223,6 +1223,21 @@ stretches to a flex-column label instead of asking for 100%.
 compare each input's right edge with its label's. Any new date or time input
 needs to be a direct child of its `<label>` to get the fix.
 
+### 2r. New versions load right away (2026-12-26)
+
+GitHub Pages lets browsers reuse files for 10 minutes, and `sw.js` fetched
+through that cache, so an update could show old styling with new code.
+
+- `sw.js` asks for our own code with `cache: "no-cache"` and precaches with
+  `"reload"`. Images are left to the normal cache.
+- `app.js` calls `registration.update()` whenever the app comes to the front.
+  When a new worker takes over, it reloads if nothing has been tapped or typed,
+  otherwise it shows `#update-bar`. It always reloads after a takeover, even
+  just after opening: Edge can still use an old stylesheet from memory there.
+- **Every release must bump `CACHE_NAME`**, or open apps won't notice it.
+- The in-app browser pane blocks service workers. Test updates in real
+  Chrome or Edge, with a server that sends `Cache-Control: max-age=600`.
+
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 
 A second AI tool opened its own PR against this repo (not Claude Code) —
