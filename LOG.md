@@ -661,6 +661,16 @@ the point Chris's Unit 3 feedback asked to mark.
   close on days I wear the watch and far too low on days I don't.
 - Also removed an empty gap in the Log tab's date box on phones.
 
+## 2026-12-26 — Steps and sleep from Apple Health
+
+- I carry my phone more than I wear my watch, so I asked for steps to come from
+  Apple Health, and sleep too. Garmin steps are off. Garmin still brings
+  sleep, weight and cardio, and Apple Health's sleep is used over Garmin's.
+- A website can't read Apple Health, so an iPhone shortcut sends the last week
+  to a private drop box in the database. Settings has the steps.
+- Claude tested it with pretend phone data on a local copy of the database.
+  It needs new database rules and my shortcut before it works for real.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from

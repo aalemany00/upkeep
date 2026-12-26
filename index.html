@@ -549,8 +549,32 @@
 
         <div id="goals-garmin" hidden>
           <h2 style="margin-top:12px;">Garmin</h2>
-          <p class="subtle small">Steps, sleep, weight and cardio come in from Garmin Connect about every half hour. Anything you log yourself is used instead of Garmin's, and nothing is sent back to Garmin.</p>
+          <p class="subtle small">Sleep, weight and cardio come in from Garmin Connect about every half hour. Anything you log yourself is used instead of Garmin's, and nothing is sent back to Garmin.</p>
           <p id="goals-garmin-status" class="small"></p>
+        </div>
+
+        <h2 style="margin-top:12px;">Apple Health</h2>
+        <p class="subtle small">Bring in steps and sleep from your iPhone. Anything you log yourself is used instead, and Apple Health's sleep is used over Garmin's.</p>
+        <button type="button" class="btn small" id="goals-health-start">Set up Apple Health</button>
+        <div id="goals-health-on" hidden>
+          <p id="goals-health-status" class="small"></p>
+          <details id="goals-health-setup">
+            <summary class="link-btn">Shortcut steps</summary>
+            <p class="subtle small">Do this on your iPhone, in Apple's Shortcuts app. It takes about 10 minutes, once.</p>
+            <ol class="health-steps small">
+              <li>Tap <strong>+</strong> to make a new shortcut and name it Upkeep.</li>
+              <li>Add <strong>Find Health Samples</strong>. Set Type to <strong>Steps</strong> and Start Date to <strong>is in the last 7 days</strong>. Add a filter: <strong>Source</strong> is your iPhone. Set Group By to <strong>Day</strong>.</li>
+              <li>Add <strong>Repeat with Each</strong>. It should say Health Samples.</li>
+              <li>Inside the repeat, add <strong>Text</strong>. Insert <strong>Repeat Item</strong>, tap it and pick <strong>Start Date</strong>. Type <code>|</code> after it. Insert <strong>Repeat Item</strong> again and pick <strong>Value</strong>.</li>
+              <li>Below End Repeat, add <strong>Get Contents of URL</strong> and paste this address: <button type="button" class="btn small" data-copy-health="steps">Copy steps address</button></li>
+              <li>Open its arrow. Set Method to <strong>PATCH</strong> and Request Body to <strong>JSON</strong>. Add a <strong>Dictionary</strong> named <code>fields</code>. Inside it, add a <strong>Dictionary</strong> named <code>steps</code>. Inside that, add <strong>Text</strong> named <code>stringValue</code> and set it to <strong>Repeat Results</strong>.</li>
+              <li>Do 2 to 6 again below that for sleep, with these changes. Type is <strong>Sleep</strong>, with no Source and no Group By. The Text is <strong>Value</strong> <code>|</code> <strong>Start Date</strong> <code>|</code> <strong>End Date</strong>. The second dictionary is named <code>sleep</code>, and the Text in it uses the new Repeat Results. The address is: <button type="button" class="btn small" data-copy-health="sleep">Copy sleep address</button></li>
+              <li>Tap play once and allow everything it asks for.</li>
+              <li>To make it automatic, open the <strong>Automation</strong> tab and tap <strong>+</strong>, then <strong>App</strong>. Pick an app you open every day, with <strong>Is Opened</strong> and <strong>Run Immediately</strong>, and choose the Upkeep shortcut. It can't run while your iPhone is locked, so a time of day won't work well.</li>
+            </ol>
+            <p class="subtle small">Keep the addresses to yourself. Someone who has one could change your imported steps or sleep, but couldn't see anything.</p>
+          </details>
+          <button type="button" class="link-btn" id="goals-health-off">Turn off Apple Health</button>
         </div>
 
         <button type="submit" class="btn primary">Save goals</button>

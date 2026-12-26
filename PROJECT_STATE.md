@@ -1260,12 +1260,34 @@ code, no AI. Running against the real service since 2026-12-26.
   `readGarmin`, or older days keep the old result.
 - `meta/garmin.found` (how much Garmin returned) and `.latest` (its newest
   values) are there for debugging without printing health data in public logs.
-- Garmin only counts steps while the watch is worn. Adrian often doesn't, so
-  days they don't type steps can show a few hundred.
-- Garmin's active calories include workouts, so cardio calories are taken off
-  the steps entry. `meta/garmin` also holds the status shown in Settings.
+- Steps are not imported: a watch only counts them while it's worn. On 11 of
+  26 days Garmin had under 1,000 or none. See 2t.
+- `meta/garmin` also holds the status shown in Settings.
 - Don't put anything inside `.stat-card-label`: `pixel-theme.js` finds each
   Dashboard card by that exact text.
+
+### 2t. Apple Health steps and sleep (2026-12-26)
+
+An iPhone shortcut PATCHes plain text to `healthInbox/{token}` over
+Firestore's REST API. The app watches that document while it's open and files
+entries with ids like `health-steps-2026-12-26` and `source: "apple"`.
+Reading and deciding are pure functions in `health.js`.
+
+- **Needs the `healthInbox` rules in `firestore.rules` to be deployed.** Until
+  then, "Set up Apple Health" shows an error.
+- The 48-character token is the only key a shortcut has. It allows replacing
+  the `steps` and `sleep` texts, nothing else, and no reading. Turning it off
+  or deleting the account deletes the document, which kills the address.
+- Order for a day: typed by the person, then Apple Health, then Garmin.
+  Deleted entries go in `meta/health.skip`.
+- The shortcut sends seven days each time, so missed runs fill themselves in.
+  The oldest day is dropped because "last 7 days" starts part-way through it.
+- Filter steps to the iPhone source: Shortcuts can add phone and watch
+  together. iPhones block Health data while locked, so it runs on opening an
+  app, not at a set time.
+- **To test rules or this flow locally:** `firebase emulators:start --only
+  auth,firestore` in the Terminal panel (Java can't start inside Claude's own
+  shell), then point a copy of the site at it.
 
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 
@@ -2155,6 +2177,7 @@ foods.json              # 60-item static diet-suggestion catalog (hand-written)
 firebase-config.js      # real Firebase project config (public-safe, committed)
 usda-config.js          # USDA FoodData Central API key for the diet auto-estimate (placeholder until filled in)
 firestore.rules         # security rules (deployed via Firebase console)
+firebase.json           # points the Firebase tools at the rules and local emulators
 manifest.json, sw.js, icon.svg   # PWA shell
 dev-server.js           # local static server (see Dev environment below)
 scripts/

@@ -1,4 +1,4 @@
-var CACHE_NAME = "upkeep-v18-garmin";
+var CACHE_NAME = "upkeep-v19-apple-health";
 // Only the true app shell is precached at install time. exercises.json
 // (a large data file) and gym.js are deliberately left out of cache.addAll:
 // precaching them here competes with the page's own fetch for the same
@@ -39,6 +39,7 @@ var SHELL_FILES = [
   "./food-lookup.js",
   "./coach-desk.js",
   "./insights.js",
+  "./health.js",
   "./firebase-config.js",
   "./manifest.json",
   "./icon.svg"

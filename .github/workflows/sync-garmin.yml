@@ -1,6 +1,6 @@
 name: Sync Garmin
 
-# Copies steps, sleep, weight and cardio from Garmin Connect into one account
+# Copies sleep, weight and cardio from Garmin Connect into one account
 # (scripts/sync-garmin.js). No AI. Does nothing until these repository secrets
 # exist: GARMIN_PERSONAL_API_KEY and GARMIN_ACCOUNT_EMAIL.
 #

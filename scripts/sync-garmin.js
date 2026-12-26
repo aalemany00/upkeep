@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Copies steps, sleep, weight and cardio from Garmin Connect into one Upkeep
+// Copies sleep, weight and cardio from Garmin Connect into one Upkeep
 // account, from .github/workflows/sync-garmin.yml. Plain code, no AI.
 //
 // One-way: Garmin's personal key can only read. The key belongs to one person,
@@ -20,7 +20,7 @@ const FIRST_DAYS = 28; // Garmin's limits are 28 to 31 days a request
 const USUAL_DAYS = 7;  // a watch can take days to upload
 
 // Raise this when readGarmin changes, so the next run redoes the full 28 days.
-const VERSION = 2;
+const VERSION = 3;
 
 class GarminError extends Error {} // a message that's safe to show
 
@@ -62,8 +62,6 @@ try {
     try { return text ? JSON.parse(text) : null; } catch { throw new GarminError("Garmin's reply couldn't be read. It will be tried again."); }
   };
   const wanted = {
-    steps: `/usersummary-service/stats/steps/daily/${from}/${to}`,
-    summaries: `/usersummary-service/v2/dailysummaries?startDate=${from}&endDate=${to}`,
     sleep: `/sleep-service/sleep/dailySleepSummariesByDate?startDate=${from}&endDate=${to}`,
     weight: `/weight-service/weight/range/${from}/${to}?includeAll=false`,
     activities: `/activitylist-service/activities/search/activities?start=0&limit=200&excludeChildren=false&startDate=${from}&endDate=${to}`
@@ -83,9 +81,9 @@ try {
   const batch = db.batch();
   for (const w of writes) batch.set(user.collection("entries").doc(w.id), { ...w.fields, createdAt: Timestamp.fromMillis(w.at) });
   for (const id of deletes) batch.delete(user.collection("entries").doc(id));
-  const label = { steps: "steps", summaries: "calories", sleep: "sleep", weight: "weight", activities: "workouts" };
+  const label = { sleep: "sleep", weight: "weight", activities: "workouts" };
   // Kept in the account, not printed: tells a gap in Garmin from a bug here.
-  const found = { days, summaries: data.summaries?.data?.length ?? 0, activities: data.activities?.length ?? 0 };
+  const found = { days, activities: data.activities?.length ?? 0 };
   for (const g of incoming) found[g.type] = (found[g.type] || 0) + 1;
   const latest = {};
   for (const g of incoming) if (!latest[g.type] || g.dateKey > latest[g.type].dateKey) latest[g.type] = { dateKey: g.dateKey, ...g.fields };
