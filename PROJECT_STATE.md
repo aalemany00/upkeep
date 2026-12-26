@@ -1268,20 +1268,28 @@ code, no AI. Running against the real service since 2026-12-26.
 
 ### 2t. Apple Health steps and sleep (2026-12-26)
 
-An iPhone shortcut PATCHes plain text to `healthInbox/{token}` over
-Firestore's REST API. The app watches that document while it's open and files
+An iPhone shortcut PATCHes plain text to two `healthInbox/{token}` documents,
+one for steps and one for sleep, over Firestore's REST API. The app watches
+both while it's open, empties each once it's filed, and saves
 entries with ids like `health-steps-2026-12-26` and `source: "apple"`.
 Reading and deciding are pure functions in `health.js`.
 
 - The `healthInbox` rules were deployed 2026-12-26 and match `firestore.rules`.
-  To undo, publish the version before them from the Firebase console's rules
-  history.
+  Published twice that day; don't go back to the first one, which leaked (below).
 - Adrian's real shortcut works for steps (2026-12-26). Its sleep text was
-  still empty then, so `readSleep` hasn't seen real iPhone data. Settings
-  doesn't point out when only one of the two has arrived.
+  still empty then, so `readSleep` hasn't seen real iPhone data. The addresses
+  changed later that day, so the shortcut needs the new ones.
 - The 48-character token is the only key a shortcut has. It allows replacing
-  the `steps` and `sleep` texts, nothing else, and no reading. Turning it off
-  or deleting the account deletes the document, which kills the address.
+  that one text. Turning it off or deleting the account deletes both
+  documents, which kills the addresses.
+- **Firestore's REST API answers every write with the whole document**, so
+  "can write but not read" isn't enough. The first version kept both texts in
+  one document, and its address could show them. Now a write must put in
+  different text (or empty it), so a reply only shows what was just sent. Keep
+  it to one text per document, and never allow a write that changes nothing.
+- `meta/health` is `{ boxes: { steps, sleep }, last, skip }`. An old `token`
+  field is retired when the app opens. The boxes must exist before
+  `meta/health` is saved, or the watch is refused and doesn't restart.
 - Order for a day: typed by the person, then Apple Health, then Garmin.
   Deleted entries go in `meta/health.skip`.
 - The shortcut sends seven days each time, so missed runs fill themselves in.
