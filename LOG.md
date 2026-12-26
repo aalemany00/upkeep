@@ -507,6 +507,33 @@ the point Chris's Unit 3 feedback asked to mark.
   Also checked the toggle's layout at mobile width (375px): no overflow,
   switch shrinks and drops its text label below 380px to stay compact.
 
+## 2026-12-26 — Asked for a thorough site review; found a real onboarding bug
+
+- Asked Claude to look the whole site over and suggest improvements —
+  not a bug report, just "go see what's there."
+- Claude went through every tab on a throwaway account, desktop and
+  mobile, and found one real bug: every coach portrait on the onboarding
+  "Let's set you up" screen rendered as scrambled noise instead of the
+  character art, even though the identical picker in Settings looked
+  fine. Root cause was a CSS scoping gap — the fix-up rules for the
+  sprite-sheet renderer were all scoped to `#app`, but the onboarding
+  screen lives outside `#app` in the DOM, so none of them applied there.
+- Also flagged a smaller one in passing: one exercise name had a leaked
+  German word ("Military Press mit SZ-Bar").
+- Said yes to fixing both. Claude added `#onboarding-screen` alongside
+  `#app` on the relevant rules in `pixel-room-scenes.css`, and changed
+  "mit" to "with" in `exercises.json` (left "SZ-Bar" itself alone — it's
+  the equipment's name everywhere else in the catalog and the Goals
+  picker, so translating just that one word would've been inconsistent).
+  Verified locally on a fresh account, desktop and 375px mobile, before
+  committing.
+- Also surfaced for later (not acted on this round): Dashboard's "Daily
+  Overview" and "Nutrition" panels show the same calorie/protein numbers
+  twice back-to-back; `app.js` is now 3,585 lines and could be split into
+  smaller ES modules whenever that starts to matter; the service worker
+  failed to register in the test browser pane (unconfirmed on a real
+  browser); everything else checked out clean.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from

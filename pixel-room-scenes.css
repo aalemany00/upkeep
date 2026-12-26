@@ -627,8 +627,13 @@
 
 /* Original-cutout atlas renderer 2026
    Every image is an untouched 4×4 mosaic of the user's 16 PNG frames.
-   Frame changes happen solely through background-position in JS. */
-#app .pixel-coach-art[data-coach-format="cutout"] {
+   Frame changes happen solely through background-position in JS.
+   #onboarding-screen is a sibling of #app, not a descendant (see
+   index.html) -- every rule below needs both scopes, or the onboarding
+   coach picker falls back to the legacy 8-frame .pixel-coach-art rule
+   above and shows a scrambled slice of the whole 4x4 sheet. */
+#app .pixel-coach-art[data-coach-format="cutout"],
+#onboarding-screen .pixel-coach-art[data-coach-format="cutout"] {
   display:block;
   width:100%;
   height:100%;
@@ -662,7 +667,8 @@
   transform:none!important; /* Remove obsolete pose-strip baseline offsets. */
   animation:none!important;
 }
-#app .avatar-thumb .pixel-coach-full[data-coach-format="cutout"] {
+#app .avatar-thumb .pixel-coach-full[data-coach-format="cutout"],
+#onboarding-screen .avatar-thumb .pixel-coach-full[data-coach-format="cutout"] {
   display:block;
   width:min(100%,110px);
   height:auto;
@@ -692,5 +698,6 @@
   #app .pixel-room-character.pixel-room-poses {width:min(33%,120px);}
 }
 @media(prefers-reduced-motion:reduce) {
-  #app .pixel-coach-art[data-coach-format="cutout"] {animation:none!important;}
+  #app .pixel-coach-art[data-coach-format="cutout"],
+  #onboarding-screen .pixel-coach-art[data-coach-format="cutout"] {animation:none!important;}
 }

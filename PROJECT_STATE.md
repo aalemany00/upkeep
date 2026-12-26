@@ -1044,6 +1044,45 @@ described above still applies there).
 
 ---
 
+### 2m. Onboarding coach-picker thumbnails were rendering as scrambled noise (2026-12-26)
+
+Asked for a thorough site review (not a specific bug report). Found this
+by actually clicking through signup as a fresh account — every one of the
+7 coach portraits on the "Let's set you up" onboarding screen showed a
+garbled vertical sliver instead of the character art, while the identical
+picker in Settings rendered perfectly.
+
+- **Root cause**: `#onboarding-screen` is a **sibling** of `#app` in the
+  DOM (see `index.html`'s `<body>` layout), not a descendant. Every
+  corrective rule for the cutout sprite-sheet renderer in
+  `pixel-room-scenes.css` was scoped `#app .pixel-coach-art[data-coach-
+  format="cutout"]` etc. — so on the onboarding screen none of them
+  matched, and the picker fell back to the *old* 8-frame-strip
+  `.pixel-coach-art` rule (`background-size:800% 100%`, pointed at the
+  no-longer-used `atlas-poses.webp`), squeezing the whole 4×4 atlas
+  mosaic into one tiny box instead of showing a single cropped frame.
+  Settings' identical picker lives inside `#app`, which is why only
+  onboarding was affected.
+- **Fix**: added `#onboarding-screen` alongside `#app` on the three
+  `[data-coach-format="cutout"]` rules that matter (the base sizing rule,
+  the `.avatar-thumb .pixel-coach-full` sizing rule, and the reduced-
+  motion override) in `pixel-room-scenes.css`. No JS changes — this was
+  purely a CSS scoping gap.
+- Verified locally (`node .claude/dev-server.js`) on a fresh throwaway
+  account at both desktop and 375px mobile width, confirmed via
+  screenshot that all 7 coaches now render correctly on the onboarding
+  screen, and confirmed Settings' picker still renders correctly
+  (no regression). Account deleted via the in-app flow after.
+- Also fixed in passing: one exercise name had a leaked German
+  preposition — "Military Press **mit** SZ-Bar" → "Military Press
+  **with** SZ-Bar" (`exercises.json`, wger exercise id 418). Kept
+  "SZ-Bar" itself as-is — it's used consistently as this equipment's
+  English-facing name across 27 other exercises and the Goals equipment
+  picker (`EQUIPMENT_OPTIONS` in `gym.js`), so renaming just that term
+  would have been inconsistent, broader scope creep than what was asked.
+
+---
+
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 
 A second AI tool opened its own PR against this repo (not Claude Code) —
