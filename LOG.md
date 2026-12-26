@@ -674,6 +674,21 @@ the point Chris's Unit 3 feedback asked to mark.
 - Made the shortcut on my iPhone and steps came through. No sleep had arrived
   from it when Claude checked, so sleep still comes from Garmin or from me.
 
+## 2026-12-26 — The Apple Health address showed my data
+
+- I pasted what my shortcut got back, and it held my whole week of steps.
+  Claude had told me the private address couldn't be used to see anything.
+  That was wrong: the database answers every save with the whole document, and
+  Claude had only tested reading it directly.
+- I approved a fix. Steps and sleep now have separate addresses, a save that
+  changes nothing is refused, and each box is emptied once Upkeep has filed
+  it. The old address is shut off.
+- Testing caught a mistake in the fix before it went live: the app started
+  watching the new boxes before they existed, so nothing was filed.
+- Settings now says when only steps or only sleep has arrived.
+- Still open: my shortcut needs the two new addresses, and its sleep text was
+  arriving empty.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from

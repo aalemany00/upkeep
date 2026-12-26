@@ -7,7 +7,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
 import {
   getFirestore, collection, doc, addDoc, setDoc, getDoc, getDocs, deleteDoc,
-  query, where, orderBy, limit, onSnapshot, writeBatch, arrayUnion, Timestamp
+  query, where, orderBy, limit, onSnapshot, writeBatch, runTransaction, arrayUnion, Timestamp
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
 import { assignSplit, formatSets, MUSCLE_LABEL_BY_SLOT, MUSCLE_GROUPS, SPLIT_ALGO_VERSION, EQUIPMENT_OPTIONS, EFFORT_LABEL } from "./gym.js";
 import { createGymDay } from "./gym-day.js";
@@ -2033,43 +2033,54 @@ function renderGarminStatus(garmin) {
 
 // ---------------------------------------------------------------------
 // Apple Health. Websites can't read it, so an iPhone shortcut leaves the last
-// week in this person's healthInbox document (see firestore.rules) and the app
-// files it whenever it's open. Reading and deciding is in health.js.
+// week in two healthInbox documents, one for steps and one for sleep (see
+// firestore.rules). The app files them whenever it's open, then empties them.
+// Reading and deciding is in health.js.
 // ---------------------------------------------------------------------
-let health = {};          // meta/health: { token, skip }
-let healthInbox = null;   // what the shortcut last left
-let healthInboxToken = null;
-let unsubHealthInbox = null;
+const HEALTH_KINDS = { steps: readSteps, sleep: readSleep };
+let health = {};       // meta/health: { boxes: { steps, sleep }, last: { steps, sleep }, skip }
+let healthUnread = {}; // kinds whose text couldn't be read
+let healthBoxes = "";  // the ids being watched
+let unsubHealth = [];
 let healthWork = Promise.resolve(); // one filing at a time
 
 function watchHealthInbox() {
-  const token = health.token || null;
-  if (token === healthInboxToken) return;
-  unsubHealthInbox?.();
-  unsubHealthInbox = null;
-  healthInbox = null;
-  healthInboxToken = token;
-  if (!token) return;
+  // The first version kept both in one document, which its address could read.
+  if (health.token) { retireHealthToken(health.token); return; }
+  const ids = Object.keys(HEALTH_KINDS).map((k) => health.boxes?.[k] || "").join();
+  if (ids === healthBoxes) return;
+  unsubHealth.forEach((stop) => stop());
+  unsubHealth = [];
+  healthUnread = {};
+  healthBoxes = ids;
+  if (!health.boxes) return;
   const uid = currentUid;
-  unsubHealthInbox = onSnapshot(doc(db, "healthInbox", token), (snap) => {
-    healthInbox = snap.data() || null;
-    renderHealth();
-    if (healthInbox) healthWork = healthWork.then(() => fileHealth(uid)).catch((err) => console.error("Could not save Apple Health data", err));
-  }, (err) => console.error("Apple Health sync stopped", err));
+  for (const kind of Object.keys(HEALTH_KINDS)) {
+    const box = doc(db, "healthInbox", health.boxes[kind]);
+    unsubHealth.push(onSnapshot(box, (snap) => {
+      const text = snap.data()?.[kind];
+      if (text) healthWork = healthWork.then(() => fileHealth(uid, kind, box, text)).catch((err) => console.error("Could not save Apple Health data", err));
+    }, (err) => console.error("Apple Health sync stopped", err)));
+  }
 }
 
-const readInbox = () => ({ steps: readSteps(healthInbox?.steps), sleep: readSleep(healthInbox?.sleep) });
+async function retireHealthToken(token) {
+  const uid = currentUid;
+  try {
+    await deleteDoc(doc(db, "healthInbox", token));
+    await setDoc(doc(db, "users", uid, "meta", "health"), { token: null }, { merge: true });
+  } catch (err) { console.error("Could not retire the old Apple Health address", err); }
+}
 
-async function fileHealth(uid) {
-  if (uid !== currentUid || !healthInbox) return;
-  const { steps, sleep } = readInbox();
-  const incoming = [...steps, ...sleep];
-  if (!incoming.length) return;
+async function fileHealth(uid, kind, box, text) {
+  if (uid !== currentUid) return;
+  const incoming = HEALTH_KINDS[kind](text);
+  healthUnread[kind] = !incoming.length;
+  if (!incoming.length) { renderHealth(); return; }
   const mine = collection(db, "users", uid, "entries");
-  const first = incoming.map((h) => h.dateKey).sort()[0];
-  const existing = (await getDocs(query(mine, where("dateKey", ">=", first)))).docs.map((d) => ({ ...d.data(), id: d.id }));
+  const existing = (await getDocs(query(mine, where("dateKey", ">=", incoming[0].dateKey)))).docs.map((d) => ({ ...d.data(), id: d.id }));
   const { writes, deletes } = planHealth(incoming, existing, health.skip);
-  if (uid !== currentUid || !(writes.length + deletes.length)) return;
+  if (uid !== currentUid) return;
   const batch = writeBatch(db);
   for (const w of writes) {
     // When it happened, so older days don't jump ahead of today's entries.
@@ -2078,33 +2089,44 @@ async function fileHealth(uid) {
     batch.set(doc(mine, w.id), { ...w.fields, createdAt: Timestamp.fromDate(at) });
   }
   for (const id of deletes) batch.delete(doc(mine, id));
+  batch.set(doc(db, "users", uid, "meta", "health"), { last: { [kind]: incoming[incoming.length - 1].dateKey } }, { merge: true });
   await batch.commit();
+  // Emptied only if the shortcut hasn't left something newer meanwhile.
+  await runTransaction(db, async (t) => {
+    if ((await t.get(box)).data()?.[kind] === text) t.update(box, { [kind]: "" });
+  });
 }
 
 function renderHealth() {
-  const on = !!health.token;
+  const on = !!health.boxes;
   document.getElementById("goals-health-start").hidden = on;
   document.getElementById("goals-health-on").hidden = !on;
   if (!on) return;
-  const { steps, sleep } = readInbox();
-  const sent = healthInbox && (healthInbox.steps || healthInbox.sleep);
-  const day = (list) => dateFromKey(list[list.length - 1].dateKey).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const missed = ["steps", "sleep"].filter((k) => healthInbox?.[k] && !{ steps, sleep }[k].length);
-  document.getElementById("goals-health-status").textContent = !sent ? "Waiting for your iPhone. Follow the steps below, then run the shortcut once."
-    : [steps.length ? `Steps up to ${day(steps)}.` : "", sleep.length ? `Sleep up to ${day(sleep)}.` : "", missed.length ? `Your iPhone sent ${missed.join(" and ")}, but nothing could be read from it. Check the Text part of the shortcut.` : ""].filter(Boolean).join(" ");
+  const last = health.last || {};
+  const name = { steps: "Steps", sleep: "Sleep" };
+  const day = (key) => dateFromKey(key).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const got = Object.keys(HEALTH_KINDS).some((k) => last[k] || healthUnread[k]);
+  document.getElementById("goals-health-status").textContent = !got ? "Waiting for your iPhone. Follow the steps below, then run the shortcut once."
+    : Object.keys(HEALTH_KINDS).map((k) => healthUnread[k] ? `Your iPhone sent ${k}, but it couldn't be read. Check the Text part of the shortcut.`
+      : last[k] ? `${name[k]} up to ${day(last[k])}.` : `No ${k} from your iPhone yet.`).join(" ");
   const setup = document.getElementById("goals-health-setup");
-  if (!setup.dataset.touched) setup.open = !sent;
+  if (!setup.dataset.touched) setup.open = !got;
 }
 
-const healthAddress = (field) => `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/%28default%29/documents/healthInbox/${health.token}?updateMask.fieldPaths=${field}&currentDocument.exists=true`;
+const healthAddress = (kind) => `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/%28default%29/documents/healthInbox/${health.boxes[kind]}?updateMask.fieldPaths=${kind}&currentDocument.exists=true`;
 
 document.getElementById("goals-health-setup").querySelector("summary").addEventListener("click", (e) => { e.currentTarget.parentElement.dataset.touched = "1"; });
 document.getElementById("goals-health-start").addEventListener("click", async (e) => {
   e.target.disabled = true;
   try {
-    const token = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    await setDoc(doc(db, "healthInbox", token), { uid: currentUid, steps: "", sleep: "" });
-    await setDoc(doc(db, "users", currentUid, "meta", "health"), { token }, { merge: true });
+    const id = () => [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const boxes = { steps: id(), sleep: id() };
+    const batch = writeBatch(db);
+    for (const kind of Object.keys(boxes)) batch.set(doc(db, "healthInbox", boxes[kind]), { uid: currentUid, [kind]: "" });
+    await batch.commit();
+    // Only now: saving this starts the watching, which is refused until the
+    // boxes exist, and a refused watch doesn't start again.
+    await setDoc(doc(db, "users", currentUid, "meta", "health"), { boxes, last: null }, { merge: true });
   } catch (err) {
     console.error("Could not set up Apple Health", err);
     toast("That didn't work. Try again in a minute.");
@@ -2117,8 +2139,10 @@ document.querySelectorAll("[data-copy-health]").forEach((btn) => btn.addEventLis
 }));
 document.getElementById("goals-health-off").addEventListener("click", async () => {
   if (!confirm("Turn off Apple Health? The shortcut will stop working. Steps and sleep already here stay.")) return;
-  await deleteDoc(doc(db, "healthInbox", health.token));
-  await setDoc(doc(db, "users", currentUid, "meta", "health"), { token: null }, { merge: true });
+  const batch = writeBatch(db);
+  for (const id of Object.values(health.boxes)) batch.delete(doc(db, "healthInbox", id));
+  batch.set(doc(db, "users", currentUid, "meta", "health"), { boxes: null, last: null }, { merge: true });
+  await batch.commit();
 });
 
 // ---------------------------------------------------------------------
@@ -2723,7 +2747,7 @@ deleteForm.addEventListener("submit", async (e) => {
     await reauthenticateWithCredential(auth.currentUser, credential);
 
     const uid = currentUid;
-    if (health.token) await deleteDoc(doc(db, "healthInbox", health.token));
+    for (const id of [health.token, ...Object.values(health.boxes || {})]) if (id) await deleteDoc(doc(db, "healthInbox", id));
     for (const name of ["entries", "workoutLogs", "coachNotes", "calendarEvents", "calendarFeeds", "dayNotes", "foods", "coachRequests", "meta", "profile", "split"]) {
       await deleteAllDocs(collection(db, "users", uid, name));
     }
