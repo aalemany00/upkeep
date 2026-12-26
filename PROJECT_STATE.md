@@ -1275,7 +1275,10 @@ Reading and deciding are pure functions in `health.js`.
 
 - The `healthInbox` rules were deployed 2026-12-26 and match `firestore.rules`.
   To undo, publish the version before them from the Firebase console's rules
-  history. Not yet used with a real iPhone shortcut.
+  history.
+- Adrian's real shortcut works for steps (2026-12-26). Its sleep text was
+  still empty then, so `readSleep` hasn't seen real iPhone data. Settings
+  doesn't point out when only one of the two has arrived.
 - The 48-character token is the only key a shortcut has. It allows replacing
   the `steps` and `sleep` texts, nothing else, and no reading. Turning it off
   or deleting the account deletes the document, which kills the address.
