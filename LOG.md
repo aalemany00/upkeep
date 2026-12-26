@@ -669,7 +669,9 @@ the point Chris's Unit 3 feedback asked to mark.
 - A website can't read Apple Health, so an iPhone shortcut sends the last week
   to a private drop box in the database. Settings has the steps.
 - Claude tested it with pretend phone data on a local copy of the database.
-  It needs new database rules and my shortcut before it works for real.
+- I approved the new database rules. Claude published them and checked them on
+  the live database with a test account. Still to do: make the shortcut on my
+  iPhone and see if real data comes through.
 
 ## Open items
 

@@ -1273,8 +1273,9 @@ Firestore's REST API. The app watches that document while it's open and files
 entries with ids like `health-steps-2026-12-26` and `source: "apple"`.
 Reading and deciding are pure functions in `health.js`.
 
-- **Needs the `healthInbox` rules in `firestore.rules` to be deployed.** Until
-  then, "Set up Apple Health" shows an error.
+- The `healthInbox` rules were deployed 2026-12-26 and match `firestore.rules`.
+  To undo, publish the version before them from the Firebase console's rules
+  history. Not yet used with a real iPhone shortcut.
 - The 48-character token is the only key a shortcut has. It allows replacing
   the `steps` and `sleep` texts, nothing else, and no reading. Turning it off
   or deleting the account deletes the document, which kills the address.
