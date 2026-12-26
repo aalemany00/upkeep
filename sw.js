@@ -1,4 +1,4 @@
-var CACHE_NAME = "upkeep-v12-scout-blaze-coach-names";
+var CACHE_NAME = "upkeep-v13-fitness-food-coach";
 // Only the true app shell is precached at install time. exercises.json
 // (a large data file) and gym.js are deliberately left out of cache.addAll:
 // precaching them here competes with the page's own fetch for the same
@@ -33,6 +33,12 @@ var SHELL_FILES = [
   "./pixel-assets/room-mobile.webp",
   "./pixel-assets/sidebar-landscape.webp",
   "./app.js",
+  "./ui.js",
+  "./gym-day.js",
+  "./food.js",
+  "./food-lookup.js",
+  "./coach-desk.js",
+  "./insights.js",
   "./firebase-config.js",
   "./manifest.json",
   "./icon.svg"

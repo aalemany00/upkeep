@@ -86,8 +86,13 @@
   weight.append(weightSlot);
   const waterLink = element('button', 'pixel-mini-link');
   waterLink.type = 'button';
-  waterLink.dataset.switchView = 'food';
   waterLink.textContent = '+ Log water';
+  // Water is logged on the card right above this link, so open that card's
+  // own form instead of leaving the Dashboard.
+  waterLink.addEventListener('click', () => {
+    waterSlot.querySelector('[data-edit-card="water"]')?.click();
+    requestAnimationFrame(() => document.getElementById('dash-water-input')?.focus());
+  });
   water.append(waterLink);
   const shortcuts = element('div', 'pixel-shortcuts');
   [['+ Log food', 'food'], ['View workout', 'gym'], ['Calendar', 'calendar']].forEach(([label, view]) => {
@@ -105,14 +110,13 @@
   }
   root.prepend(room);
   root.insertBefore(layout, grids[0]);
-  layout.append(overview, nutrition, water, sleep);
+  layout.append(overview, nutrition, water, sleep, weight);
   addPanel(workout, 'pixel-workout');
   addPanel(habits, 'pixel-habits');
   addPanel(activity, 'pixel-week');
   addPanel(meals, 'pixel-meals');
   addPanel(coachNotes, 'pixel-coach-notes');
   addPanel(vitamins, 'pixel-vitamins');
-  layout.append(weight);
   root.insertBefore(shortcuts, layout.nextSibling);
   first.remove();
   second.remove();
@@ -151,6 +155,7 @@
     const wt = findCard(children, 'Weight');
     if (!w || !s || !wt) return;
     waterSlot.replaceChildren(w);
+    waterLink.hidden = !w.dataset.editCard; // the form is already open
     sleepSlot.replaceChildren(s);
     weightSlot.replaceChildren(wt);
     updateNutrition();

@@ -1,9 +1,17 @@
-# Weekly coach note
+# Coach scripts
 
-A script you run yourself — not a button in the app, since the app is a
-static site with no server to trigger anything from. This is the Artifact 3
-"AI does real work every run" piece: Claude Code reads a week of logged
-data and decides what's worth telling the user.
+The app is a static site with no server, so the AI half of it lives here.
+This is the Artifact 3 "AI does real work every run" piece.
+
+| Script | What Claude does | When |
+|---|---|---|
+| `coach-note.js` | Reads a week of facts and writes the review | Weekly |
+| `coach-ask.js` | Answers questions and estimates meal photos sent from the app | Twice an hour, only if something is waiting |
+
+Both go through `lib/claude.js`, which runs Claude Code with **no tools**: the
+prompt includes text from anyone who signed up, and this folder holds the
+Firebase admin key. All figures come from plain code (`lib/data.js` and
+`../insights.js`).
 
 Runs for **every signed-up user**, not just one — it lists everyone
 registered in Firebase Auth and generates a note for each one who has
@@ -37,14 +45,16 @@ That's it — no per-user config needed; the script discovers users itself.
 
 ```bash
 cd scripts
-node coach-note.js
+node coach-note.js           # add --force to redo a week that already has a review
+node coach-ask.js            # answer whatever is waiting right now
+node coach-ask.js --check    # just count what's waiting
 ```
 
 It lists every registered user, and for each one with recent activity:
 asks Claude Code to summarize their week, validates the shape of what
 comes back, and writes a new note to that user's own Firestore data if
 it's valid (nothing is written for a user if Claude's output doesn't parse
-— see `coach-note.js`'s `parseNote` for the check). Each person sees their
+— see `parseNote` in `coach-note.js` for the check). Each person sees their
 own note in their own app's **Coach** tab.
 
 Run this whenever you want fresh notes generated — once a week is the
@@ -97,3 +107,23 @@ useful for writing the schedule expression. Note: GitHub only runs scheduled
 workflows from the repo's default branch, and (on public repos) disables the
 schedule after 60 days with no other repository activity — pushing any
 commit resets that clock.
+
+## Questions and meal photos
+
+`.github/workflows/coach-ask.yml` uses the same two secrets, so there's
+nothing extra to set up. GitHub starts scheduled jobs when it has room, which
+can be hours late. For an answer right away, use **Run workflow** on the
+Actions tab or run `node coach-ask.js` yourself.
+
+Every answer uses your own Claude Code allowance. Limits are at the top of
+`coach-ask.js`: 5 a day per person, 25 a day for everyone. To switch it off,
+disable the workflow on the Actions tab.
+
+## Exercise catalog
+
+```bash
+node refresh-catalog.js      # clean up and extend ../exercises.json
+```
+
+Run it after `seed-exercises.js`, or after editing its lists. It's safe to
+run twice.

@@ -136,6 +136,7 @@ h3 { font-size: 1em; font-weight: 600; }
 input[type="email"],
 input[type="password"],
 input[type="text"],
+input[type="search"],
 input[type="number"],
 input[type="date"],
 input[type="time"],
@@ -622,7 +623,7 @@ textarea { font-family: inherit; resize: vertical; }
   cursor: pointer;
 }
 
-.chip-btn.taken { background: var(--accent-dark); border-color: var(--accent); }
+.chip-btn.taken { background: var(--accent-dark); border-color: var(--accent); color: var(--accent-contrast); }
 
 .log-grid {
   display: grid;
@@ -1009,4 +1010,104 @@ select {
 }
 #onboarding-form label.small,
 #form-sleep label.small,
-#gym-day-panel label.small { font-size: 0.85em; color: var(--subtle); display: flex; flex-direction: column; gap: 4px; }
+#gym-day-panel label.small:not(.checklist-item) { font-size: 0.85em; color: var(--subtle); display: flex; flex-direction: column; gap: 4px; }
+
+/* ---------------------------------------------------------------------
+   Fitness drop-downs, Food editor, Coach desk
+   --------------------------------------------------------------------- */
+.gym-wrap { flex-wrap: wrap; align-items: center; }
+.gym-day-nav { justify-content: space-between; align-items: center; margin-bottom: 4px; flex-wrap: wrap; }
+.gym-repeat { margin: 0 0 12px; }
+.gym-item { display: flex; flex-direction: column; gap: 12px; }
+.gym-item + .gym-item { border-top: 1px solid var(--panel-border); padding-top: 14px; }
+.gym-item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.gym-item-head > strong { flex: 1 1 140px; line-height: 1.3; }
+.gym-item p { margin: 0; }
+.gym-last { line-height: 1.5; }
+.gym-more-label { margin: 0 0 6px !important; font-weight: 600; }
+.gym-side-gap:empty { display: none; }
+.gym-side-gap { line-height: 1.45; font-size: 0.9em; }
+.sets-grid.per-side { grid-template-columns: 28px 1.2fr 1fr 1fr; }
+.sets-grid input { min-width: 0; width: 100%; }
+.gym-effort { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; border-radius: 10px; text-align: left; font-weight: 600; }
+.gym-effort span { font-size: 0.85em; font-weight: 400; color: var(--subtle); }
+.gym-effort.taken span { color: inherit; }
+.gym-item textarea, #day-note, #coach-question { width: 100%; margin-top: 4px; font: inherit; resize: vertical; }
+.gym-ask { align-self: flex-start; padding: 6px 0; text-align: left; }
+.gym-more > summary { cursor: pointer; padding: 6px 0; }
+.gym-more > summary::marker { color: var(--subtle); }
+.gym-more[open] { display: block; }
+.gym-more[open] > * + * { margin-top: 8px; }
+.gym-target-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.gym-target-fields input { width: 100%; min-width: 0; padding: 8px; }
+.gym-picker { border: 1px solid var(--accent); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--panel); }
+.gym-picks { list-style: none; margin: 0; padding: 0; }
+.gym-pick { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--panel-border); }
+.gym-pick:last-child { border-bottom: 0; }
+.gym-pick > div { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.gym-pick > div > .subtle { flex-basis: 100%; }
+.gym-pick > .row { flex: 0 0 auto; align-items: center; }
+.gym-tag { font-size: 0.82em; border: 1px solid var(--accent); color: var(--accent); border-radius: 6px; padding: 1px 7px; }
+.gym-custom { display: flex; flex-direction: column; gap: 8px; }
+.gym-add-part { margin: 0 0 12px; }
+.gym-save-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0 6px; }
+.link-btn { padding: 4px 0; }
+
+.diet-card { height: 100%; }
+.diet-card h3, .diet-card p { margin: 0; }
+.diet-card.editing { grid-column: 1 / -1; }
+.diet-food { flex: 1 1 auto; }
+.diet-food .subtle { display: block; margin-top: 2px; }
+.diet-servings { align-items: center; }
+.diet-servings .btn { min-width: 40px; }
+.diet-add { min-height: 90px; border: 2px dashed var(--panel-border); border-radius: var(--radius); background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.food-editor { display: flex; flex-direction: column; gap: 10px; }
+.food-editor label.small:not(.btn):not(.checklist-item) { display: flex; flex-direction: column; gap: 4px; }
+.food-editor .grow { flex: 1 1 0; min-width: 0; }
+.food-editor input:not([type="checkbox"]), .food-editor select { width: 100%; min-width: 0; }
+.food-photo-row { flex-wrap: wrap; }
+.food-photo-row label:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.food-status { margin: 0; line-height: 1.45; }
+.food-status:empty { display: none; }
+.food-remove { color: var(--danger); align-self: flex-start; }
+.food-results, .food-parts { list-style: none; margin: 0; padding: 0; }
+.food-results li, .food-parts li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--panel-border); }
+.food-results .small { display: block; }
+.food-parts li { display: grid; grid-template-columns: minmax(0, 1fr) 74px minmax(0, 1fr) auto; }
+.food-editing { list-style: none; border: 1px solid var(--accent); border-radius: 10px; padding: 12px; }
+.food-list { margin-top: 12px; }
+.food-row { gap: 10px; flex-wrap: wrap; }
+.food-row > span:first-child { flex: 1 1 180px; min-width: 0; }
+.food-row .entry-meta, .food-frequent .entry-meta { display: block; margin-top: 2px; }
+.food-row-actions { align-items: center; flex: 0 0 auto; margin-left: auto; }
+.food-row-actions input { width: 62px; padding: 6px 8px; }
+.food-frequent { margin-top: 18px; }
+
+.coach-items { list-style: none; margin: 0; padding: 0; }
+.coach-item { padding: 12px 0; border-top: 1px solid var(--panel-border); }
+.coach-item:first-child { border-top: 0; padding-top: 0; }
+.coach-item p { margin: 3px 0 0; line-height: 1.5; }
+.coach-item-area { display: block; font-size: 0.8em; color: var(--subtle); }
+.coach-item.good strong { color: var(--accent); }
+.coach-help { border-top: 1px solid var(--panel-border); }
+.coach-help:first-child { border-top: 0; }
+.coach-help summary { padding: 11px 0; cursor: pointer; font-weight: 600; }
+.coach-help p { margin: 0 0 4px; line-height: 1.55; }
+.coach-help .link-btn { margin-bottom: 10px; }
+#coach-answers { margin-top: 14px; }
+.day-note-actions { align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.week-numbers { list-style: none; padding: 0; margin: 10px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+.week-numbers li { display: flex; flex-direction: column; }
+
+.toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translate(-50%, 12px); max-width: min(90vw, 420px); background: #203e33; color: #fff2d6; border-radius: 10px; padding: 10px 16px; opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease; z-index: 60; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+@media (max-width: 480px) {
+  .gym-target-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .food-parts li { grid-template-columns: minmax(0, 1fr) 74px auto; }
+  .food-parts .food-part-name { grid-column: 1 / -1; }
+}
+
+#view-food .panel { scroll-margin-top: 64px; }
+.gym-slot { scroll-margin-top: 64px; }
+#diet-meals .log-grid { grid-auto-flow: dense; margin-bottom: 0; }

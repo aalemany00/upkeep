@@ -71,10 +71,8 @@ h1,#app .sidebar-title,#app .sidebar-nav .tab,#app .topbar-brand,#app .bottom-na
 #app .pixel-dashboard-layout > .pixel-frame > .pixel-section-heading{font-size:1.5em;font-weight:700;line-height:1.12;margin:0 0 11px;color:var(--pixel-fg);display:flex;align-items:center;gap:9px;letter-spacing:-.2px}
 .pixel-heading-glyph{color:#5b9357;display:inline-flex;width:26px;font-size:24px;justify-content:center}
 .pixel-overview,.pixel-nutrition,.pixel-habits,.pixel-week,.pixel-meals,.pixel-coach-notes{grid-column:span 6}
-.pixel-water,.pixel-sleep{grid-column:span 3}
-.pixel-workout{grid-column:span 6}
-.pixel-vitamins{grid-column:span 9}
-.pixel-weight{grid-column:span 3}
+.pixel-water,.pixel-sleep,.pixel-weight{grid-column:span 4}
+.pixel-workout,.pixel-vitamins{grid-column:span 6}
 /* Reuse the real dashboard date stepper so past-day logging stays possible. */
 #app .pixel-dashboard-header{margin:0 0 10px;gap:4px;font-size:.83em;align-items:center}
 #app .pixel-dashboard-header .dash-greeting{font-size:1em;white-space:normal}
@@ -158,9 +156,11 @@ h1,#app .sidebar-title,#app .sidebar-nav .tab,#app .topbar-brand,#app .bottom-na
  .pixel-nutrition-donut::before{inset:13px}
  .pixel-nutrition-body{gap:10px}
 }
+/* Workout plan is one line tall; let it and the week chart share a column beside the taller habits list. */
+@media(min-width:1101px){.pixel-habits{grid-row:span 2}.pixel-vitamins{grid-column:1/-1}}
 @media(max-width:1100px) and (min-width:761px){
  .pixel-overview,.pixel-nutrition,.pixel-habits,.pixel-week,.pixel-meals,.pixel-coach-notes{grid-column:span 12}
- .pixel-water,.pixel-sleep,.pixel-weight{grid-column:span 6}
+ .pixel-water,.pixel-sleep,.pixel-weight{grid-column:span 4}
  .pixel-workout,.pixel-vitamins{grid-column:span 12}
  #app .pixel-overview #dashboard-stats > .stat-card{grid-template-columns:28px minmax(75px,1fr) minmax(110px,1fr) minmax(70px,1fr)}
 }
@@ -243,13 +243,13 @@ h1,#app .sidebar-title,#app .sidebar-nav .tab,#app .topbar-brand,#app .bottom-na
  .pixel-overview{order:0}
  .pixel-nutrition{display:none} /* Avoid repeating Overview calories and protein */
  .pixel-water,.pixel-sleep{order:1}
- .pixel-workout{order:2}
- .pixel-habits{order:3}
- .pixel-week{order:4}
- .pixel-meals{order:5}
- .pixel-coach-notes{order:6}
- .pixel-vitamins{order:7}
- .pixel-weight{order:8}
+ .pixel-weight{order:2}
+ .pixel-workout{order:3}
+ .pixel-habits{order:4}
+ .pixel-week{order:5}
+ .pixel-meals{order:6}
+ .pixel-coach-notes{order:7}
+ .pixel-vitamins{order:8}
  #app .pixel-dashboard-layout>.pixel-frame{padding:12px 13px}
  #app .pixel-dashboard-layout>.pixel-frame>.pixel-section-heading{font-size:1.24em;margin-bottom:9px}
  #app .pixel-overview #dashboard-stats>.stat-card{grid-template-columns:23px minmax(70px,1fr) auto;grid-template-rows:auto 12px;gap:6px 8px;font-size:.95em;padding:5px 1px}

@@ -279,24 +279,21 @@
           <div class="dash-date"><span class="tab-icon" data-icon="calendar" data-icon-size="16" aria-hidden="true"></span><span id="food-date-text"></span></div>
         </div>
         <div class="panel-head">
-          <h2 class="panel-title"><span class="tab-icon" data-icon="utensils" aria-hidden="true"></span>Diet suggestions</h2>
-          <button type="button" class="link-btn" id="food-shuffle-all-btn">Shuffle all</button>
+          <h2 class="panel-title"><span class="tab-icon" data-icon="utensils" aria-hidden="true"></span>Diet</h2>
+          <span class="row">
+            <button type="button" class="link-btn" data-food-jump="my-meals">My meals</button>
+            <button type="button" class="link-btn" data-food-jump="food-entries">Logged</button>
+          </span>
         </div>
-        <p class="subtle small">Picked to vary day to day so you're not eating the same thing every time — swap any slot, or shuffle it. "Log this" adds it straight to today's food below.</p>
-        <div class="log-grid" id="diet-suggestions"></div>
+        <div id="diet-meals"></div>
       </div>
 
-      <form class="log-form" id="form-food" data-type="food" style="margin-bottom:16px;">
-        <h3>Add anything else</h3>
-        <input type="text" name="name" id="food-name-input" placeholder="What did you eat?" autocomplete="off" required />
-        <div id="food-usda-results"></div>
-        <div class="row">
-          <input type="number" name="calories" placeholder="Calories (kcal)" min="0" required />
-          <input type="number" name="protein" placeholder="Protein (g)" min="0" step="0.1" />
-        </div>
-        <p id="food-estimate-note" class="subtle small" hidden>Estimate per ~100g from the USDA food database — adjust for your actual portion.</p>
-        <button type="submit" class="btn primary small">Add</button>
-      </form>
+      <div class="panel" id="food-requests" hidden></div>
+
+      <div class="panel">
+        <h2>My meals</h2>
+        <div id="my-meals"></div>
+      </div>
 
       <div class="panel">
         <h2 id="food-entries-heading">Today's food</h2>
@@ -318,6 +315,7 @@
             <option value="" disabled selected>Type</option>
             <option value="Running">Running</option>
             <option value="Walking">Walking</option>
+            <option value="Rucking">Rucking (walking with a pack)</option>
             <option value="Cycling">Cycling</option>
             <option value="Swimming">Swimming</option>
             <option value="Rowing">Rowing</option>
@@ -328,7 +326,10 @@
             <input type="number" name="durationMin" placeholder="Duration (min)" min="0" required />
             <input type="number" name="distanceMi" placeholder="Distance (mi)" min="0" step="0.1" />
           </div>
-          <input type="number" name="caloriesBurned" placeholder="Calories burned (optional)" min="0" />
+          <div class="row">
+            <input type="number" name="caloriesBurned" placeholder="Calories burned (optional)" min="0" />
+            <input type="number" name="packLb" id="cardio-pack" placeholder="Pack weight (lb)" min="0" step="0.5" hidden />
+          </div>
           <input type="text" name="notes" placeholder="Notes (optional)" />
           <button type="submit" class="btn primary small">Log cardio</button>
         </form>
@@ -354,6 +355,16 @@
       <div class="panel">
         <h2 id="today-entries-heading">Today's entries</h2>
         <ul id="today-entries" class="entry-list"></ul>
+      </div>
+
+      <div class="panel">
+        <h2 id="day-note-heading">How was today?</h2>
+        <p class="subtle small">Anything about the whole day: energy, stress, soreness, why a workout got cut short. Your coach reads it. Notes on one exercise go with that exercise in Fitness.</p>
+        <textarea id="day-note" rows="4" maxlength="3000" aria-labelledby="day-note-heading"></textarea>
+        <div class="row day-note-actions">
+          <button type="button" class="btn primary small" id="day-note-save">Save note</button>
+          <span class="subtle small" id="day-note-status" role="status"></span>
+        </div>
       </div>
     </section>
 
@@ -492,6 +503,11 @@
         </label>
         <p class="subtle small">If your gym's dumbbells or machines only go up in bigger jumps than an exercise's usual increment, progression targets round up to this instead — so you're never told to add a weight you can't actually load. Leave blank to use each exercise's own increment.</p>
 
+        <label>Dumbbells you have (lb each)
+          <input type="text" name="dumbbells" inputmode="decimal" placeholder="e.g. 5, 10, 15, 30" />
+        </label>
+        <p class="subtle small">List them if your set skips weights. Your next target will then always be a pair you own, and a big jump (like 15 to 30) waits until you've built up enough reps. Leave blank for a full rack.</p>
+
         <h2 style="margin-top:12px;">Holidays</h2>
         <p class="subtle small">Add your country's public holidays to the calendar automatically (this year and next). Re-run any time — it won't duplicate what's already there.</p>
         <div class="row">
@@ -549,19 +565,20 @@
 
       <div id="settings-subview-help" class="settings-subview" hidden>
         <div class="panel">
-          <h2>Diet auto-estimate setup (optional)</h2>
-          <p class="subtle small">The Food tab can suggest calories/protein when you type a food name, using the free USDA FoodData Central database. It needs a one-time, no-credit-card API key:</p>
+          <h2>Food lookup setup (optional)</h2>
+          <p class="subtle small">The Food tab looks up calories and protein in the free USDA FoodData Central database. It needs a one-time, no-credit-card API key:</p>
           <ol class="subtle small">
             <li>Go to <a href="https://fdc.nal.usda.gov/api-key-signup/index.html" target="_blank" rel="noopener">fdc.nal.usda.gov/api-key-signup</a> and fill in the short form (just name/email, no card).</li>
             <li>Check your email for the key — it looks like a long string of letters and numbers.</li>
             <li>Open <code>usda-config.js</code> in the project and replace <code>YOUR_API_KEY_HERE</code> with your key.</li>
-            <li>Save, redeploy (or just reload if running locally) — the Food tab will start suggesting estimates as you type.</li>
+            <li>Save, redeploy (or just reload if running locally) — the Food tab's search will start finding foods.</li>
           </ol>
-          <p class="subtle small">Without this, manual food logging still works exactly the same — you just type calories/protein in yourself.</p>
+          <p class="subtle small">Without it you can still type numbers in yourself, read a nutrition label from a photo, or look up a barcode.</p>
         </div>
         <div class="panel">
-          <h2>About your weekly coach note</h2>
-          <p class="subtle small">Your coach note is generated periodically, not instantly — there's nothing you need to do to get one. If you haven't seen your first note yet, check back after you've logged a few days of activity.</p>
+          <h2>About your coach</h2>
+          <p class="subtle small">The check-in on the Coach tab is worked out on the spot from your own log, any day. Questions and meal photos go to an AI (Claude) that runs on a schedule, so answers usually take a few hours. Up to 5 a day. A longer written review of your week arrives around the start of each week.</p>
+          <p class="subtle small">What the AI sees: your question or photo, plus your recent log, goals and notes. A meal photo is deleted as soon as it's been estimated. Nutrition-label photos are read on your own device and never uploaded.</p>
         </div>
       </div>
     </section>
@@ -573,14 +590,38 @@
         <div class="coach-bubble" id="coach-bubble-hero" hidden></div>
       </div>
       <div class="panel">
-        <h2 class="coach-heading"><span id="coach-view-avatar" class="coach-avatar-sm"></span>Weekly coach notes</h2>
-        <p class="subtle">Your coach reviews your week and leaves a note here from time to time — check back if you don't see one yet.</p>
+        <h2 class="coach-heading"><span id="coach-view-avatar" class="coach-avatar-sm"></span>Right now</h2>
+        <p class="subtle small">Worked out from your log a moment ago.</p>
+        <div id="coach-checkin"></div>
+      </div>
+      <div class="panel">
+        <h2>Ask your coach</h2>
+        <form id="coach-ask-form">
+          <label class="small" for="coach-question">What's going on? Exercises, food, a bad week, anything you'd ask a trainer.</label>
+          <textarea id="coach-question" rows="3" maxlength="1500" required></textarea>
+          <div class="row day-note-actions">
+            <button type="submit" class="btn primary small">Send</button>
+            <span class="subtle small" id="coach-ask-status" role="status">Answers usually take a few hours. Up to 5 a day.</span>
+          </div>
+        </form>
+        <div id="coach-answers"></div>
+      </div>
+      <div class="panel">
+        <h2>Quick answers</h2>
+        <p class="subtle small">Common problems you can sort out without waiting.</p>
+        <div id="coach-quick-help"></div>
+      </div>
+      <div class="panel">
+        <h2>Weekly reviews</h2>
+        <p class="subtle small">A longer look at your whole week, written by your coach.</p>
         <div id="coach-notes-list"></div>
       </div>
     </section>
 
   </main>
 </div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="pixel-coach-sprites.js" defer></script>
 <script src="pixel-theme.js" defer></script>

@@ -555,6 +555,46 @@ the point Chris's Unit 3 feedback asked to mark.
   and re-verified live (one tab's toggle updating the other with no
   reload) before calling it done.
 
+## 2026-12-26 — Reworked Fitness, Food and the coach from my own complaints
+
+- Gave Claude a list after using the site for a couple of months: the
+  Dashboard's "+ Log water" button went to a page with no water on it, the
+  coach could only help at the end of the week, trying a different exercise
+  meant scrolling to the bottom of the page, I couldn't save my own meals,
+  and I kept leaving the site to look up calories. Also asked it to read the
+  notes on my own account for problems I hadn't listed.
+- **Dashboard**: the water button opens the water card right there. Weight
+  moved up next to water and sleep; coach notes and vitamins are last.
+- **Fitness**: everything for a body part now happens inside its drop-down —
+  swap, add another, make your own exercise, change the targets, rate the
+  effort, write a note. The search box and the general notes at the bottom
+  are gone. The general note became a "How was today?" note on the Log tab,
+  for any day, not only gym days.
+- From my notes it added: logging left and right separately, a list of the
+  dumbbells I own (so it stops suggesting ones I don't have), options that
+  are easier on stiff ankles, and effort ratings that decide whether the
+  next target goes up or holds.
+- **Exercise list**: renamed the ones in other languages, hid stretches and
+  other things that aren't gym exercises, fixed wrong equipment and rep
+  ranges, added 36 common ones, and put the common ones first.
+- **Food**: "Diet" is fully editable and saved to the account. "My meals"
+  saves anything for one-tap logging. Calories and protein can come from a
+  search with real serving sizes, a barcode, a photo of a nutrition label
+  (read on the device), or a photo of the meal.
+- **Coach**: an instant check-in any day (plain code), quick answers to
+  common problems, and a question box Claude answers during the week. The
+  weekly review got longer and reads all the new notes.
+- **Decided against**: a live chat, because that needs the paid API. Meal
+  photos and questions wait in a queue that a scheduled job works through on
+  my Claude Code access, with a daily limit since anyone can sign up.
+- **Security problem it found in its own earlier work**: the weekly script
+  ran Claude with its tools switched on, in the same folder as the Firebase
+  admin key, on text that any user could write. It now runs with no tools.
+- Other bugs it found on the way: days older than about two weeks looked
+  empty, moving a training day could drop you to bodyweight-only
+  suggestions, deleting an account left some data behind, and leaving the
+  app open overnight kept logging to yesterday.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from

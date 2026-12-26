@@ -1,0 +1,62 @@
+name: Answer coach questions
+
+# Picks up questions and meal photos sent from the app (scripts/coach-ask.js).
+# Checks the queue first: when nothing is waiting, Claude is never installed
+# or called. Same secrets as the weekly review, so no extra setup.
+#
+# GitHub runs scheduled jobs when it has room, which can be well after the
+# time below. To get answers right away, use "Run workflow" on the Actions
+# tab, or run `node coach-ask.js` locally.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# Never two at once, or a question could be answered twice.
+concurrency:
+  group: coach-ask
+  cancel-in-progress: false
+
+jobs:
+  answer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: scripts/package-lock.json
+
+      - name: Install script dependencies
+        working-directory: scripts
+        run: npm ci
+
+      - name: Write Firebase service account key
+        working-directory: scripts
+        env:
+          KEY_B64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY_B64 }}
+        run: echo "$KEY_B64" | base64 -d > serviceAccountKey.json
+
+      - name: Is anything waiting?
+        id: queue
+        working-directory: scripts
+        run: node coach-ask.js --check
+
+      - name: Install Claude Code CLI
+        if: steps.queue.outputs.waiting != '0'
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Answer
+        if: steps.queue.outputs.waiting != '0'
+        working-directory: scripts
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: node coach-ask.js
