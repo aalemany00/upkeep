@@ -152,6 +152,24 @@ textarea {
 }
 textarea { font-family: inherit; resize: vertical; }
 
+/* iPhone Safari draws date and time boxes as its own button and ignores
+   box-sizing on them, so width: 100% came out a full padding and border too
+   wide. Turning that look off fixes it (tapping still opens the picker).
+   Stretching to the label instead of asking for 100% keeps them inside even
+   if some browser still adds the padding on top. */
+input[type="date"],
+input[type="time"] {
+  -webkit-appearance: none;
+  appearance: none;
+  align-self: stretch;
+  width: auto;
+  min-width: 0;
+}
+label:has(> input[type="date"]),
+label:has(> input[type="time"]) { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* Without its own look, Safari centers the text and shrinks an empty box. */
+input::-webkit-date-and-time-value { min-height: 1.4em; margin: 0; text-align: left; }
+
 .error {
   color: var(--danger);
   font-size: 0.9em;
@@ -425,7 +443,6 @@ textarea { font-family: inherit; resize: vertical; }
    the input can run past the panel's edge next to the Today button. */
 .log-date-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 16px; }
 .log-date-row label.small { display: flex; flex-direction: column; gap: 4px; flex: 1 1 160px; min-width: 0; }
-.log-date-row label.small input[type="date"] { min-width: 0; }
 
 /* Two-column Dashboard grid (chart+workout/habits, meals+coach) */
 .dash-grid-2col {
@@ -864,11 +881,7 @@ textarea { font-family: inherit; resize: vertical; }
   @media (hover: hover) { .more-sheet-item:hover { background: var(--bg); } }
   .more-sheet-close { color: var(--subtle); justify-content: center; margin-top: 6px; }
 
-  /* Native date/time pickers on iOS Safari can render wider than their CSS
-     box says and spill past it instead of actually shrinking, no matter
-     what width/min-width is set on them — so on phones, don't ask one to
-     share a row with a button or another date/time field. Each gets its
-     own full-width line instead. */
+  /* On phones, a date or time box gets its own full-width line. */
   .log-date-row { flex-direction: column; align-items: stretch; }
   .row:has(> label.grow input[type="date"]),
   .row:has(> label.grow input[type="time"]) { flex-direction: column; }

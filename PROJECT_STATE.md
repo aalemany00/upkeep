@@ -1210,6 +1210,19 @@ origin, and they saw every private calendar link.
   public, so links, names and events are never printed.
 - Test one account with `ONLY_USER=<uid> node sync-calendars.js`.
 
+### 2q. The real cause of the iPhone date/time box overflow (2026-12-26)
+
+**Corrects 2k and 2l**, which blamed a minimum width. iOS Safari's native look
+for `input[type=date|time]` ignores `box-sizing: border-box`, so `width: 100%`
+came out a full padding + border too wide (26 to 28px in Adrian's
+screenshots). Fixed once in `style.css`: `appearance: none`, and the input
+stretches to a flex-column label instead of asking for 100%.
+
+**To reproduce it without an iPhone**, inject
+`input[type=date],input[type=time]{box-sizing:content-box!important}` and
+compare each input's right edge with its label's. Any new date or time input
+needs to be a direct child of its `<label>` to get the fix.
+
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 
 A second AI tool opened its own PR against this repo (not Claude Code) —

@@ -122,7 +122,7 @@ h1,#app .sidebar-title,#app .sidebar-nav .tab,#app .topbar-brand,#app .bottom-na
 #app .pixel-workout{display:flex;flex-direction:column}
 #app .pixel-workout .workout-plan-card{background:#dfe9c8;border:0;border-radius:8px;padding:14px 13px;flex:1;align-items:center;min-height:92px}
 #app .pixel-workout .workout-plan-icon{background:#f4c46e;border:2px solid #a4865e;width:54px;height:54px;border-radius:8px;color:#365e3d}
-#app .pixel-workout .workout-plan-text .panel-title{font-size:1.25em;margin:0}
+#app .pixel-workout .workout-plan-text .panel-title{font-size:1.25em;margin:0;color:#244c37}
 #app .pixel-workout .workout-plan-text .subtle{font-size:1em;color:#48614b}
 #app .pixel-workout .workout-plan-card:hover{background:#cfe3af}
 #app .pixel-workout .tab-icon:last-child{color:#3f6645}
