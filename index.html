@@ -248,10 +248,17 @@
 
       <div class="panel" id="ecal-feeds-panel" hidden>
         <h2>Imported calendars</h2>
-        <p class="subtle small">Paste a calendar's iCal/webcal feed URL — Google Calendar, Outlook, and Apple Calendar all have one under their sharing/export settings. Fetched through a public CORS relay since calendar providers don't allow direct browser fetches, so your feed URL is sent to one of a few third-party relay services on every sync — avoid pasting a feed URL you consider sensitive. One-way: reads events in, never writes back to the source calendar. Recurring events currently show only their first occurrence.</p>
+        <p class="subtle small">Paste a calendar's sharing link. Its events show up here and update on their own every few hours. Changes you make in Upkeep don't go back to that calendar.</p>
+        <details class="subtle small">
+          <summary class="link-btn">Where do I find the link?</summary>
+          <p><strong>Apple:</strong> on your iPhone, open Calendar and tap Calendars. Tap the info button next to an iCloud calendar, turn on Public Calendar, then tap Share Link and copy it.</p>
+          <p><strong>Google:</strong> on a computer, open the calendar's settings and copy "Secret address in iCal format".</p>
+          <p><strong>Outlook:</strong> on the web, open Settings, Calendar, Shared calendars, publish the calendar, and copy the ICS link.</p>
+          <p>Anyone who has one of these links can see that calendar, so keep private events on a separate one.</p>
+        </details>
         <form id="ecal-feed-form" class="log-form">
-          <input type="text" name="label" placeholder="Label (e.g. Work Outlook)" required />
-          <input type="url" name="url" placeholder="https://.../basic.ics or webcal://..." required />
+          <input type="text" name="label" placeholder="Name (e.g. School)" maxlength="60" required />
+          <input type="url" name="url" placeholder="webcal://... or https://..." aria-label="Calendar link" required />
           <label class="small">Color
             <input type="color" name="color" value="#4f8ef7" />
           </label>

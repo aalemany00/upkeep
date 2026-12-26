@@ -605,6 +605,21 @@ the point Chris's Unit 3 feedback asked to mark.
 - Also had Claude delete what was left in Firebase from 6 old accounts that
   no longer had a login.
 
+## 2026-12-26 — Calendar import was broken, moved it to a scheduled job
+
+- Asked how to add my Apple calendar. The app already had an import for it,
+  but Claude tested it and all four free outside services it fetched
+  calendars through had stopped working for the live site.
+- Had it fixed: a GitHub job now reads the calendars every few hours and
+  puts the events in my account, so no outside service sees the links.
+- Repeating events used to show up only once. Now every repeat shows, a year
+  ahead, including moved and cancelled ones.
+- Deleting an imported event in Upkeep now sticks. Before, the next sync
+  brought it back.
+- Trade-off: a new calendar isn't instant, because GitHub can run late.
+- A mistake testing caught: the job's safety check, meant to block private
+  network addresses, was blocking every normal address too.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from
@@ -617,8 +632,8 @@ the point Chris's Unit 3 feedback asked to mark.
 - Push to its own GitHub repo and enable Pages (not done yet — only a local
   repo so far).
 - Update the Artifact 3 card in Project World's `cards.js` once deployed.
-- Calendar import (real external calendar sync) — deferred, needs its own
-  OAuth setup scoping.
+- ~~Calendar import~~ — done through sharing links instead of OAuth, see
+  2026-12-26.
 - Exercise images are only ~30% covered by wger's data; could swap in a
   better-covered source later if the gaps bother me in practice.
 - Clean up the leftover speech-bubble sliver in a few of the coach sprite
