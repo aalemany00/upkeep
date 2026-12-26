@@ -1238,6 +1238,28 @@ through that cache, so an update could show old styling with new code.
 - The in-app browser pane blocks service workers. Test updates in real
   Chrome or Edge, with a server that sends `Cache-Control: max-age=600`.
 
+### 2s. Garmin import (2026-12-26)
+
+`scripts/sync-garmin.js` (network, database) and `scripts/lib/garmin.js`
+(pure mapping and planning), run by `sync-garmin.yml` twice an hour. Plain
+code, no AI. **Built against Garmin's docs and a stand-in server; not yet run
+against the real service.**
+
+- Uses the Personal API: read-only, one person's own data. The account is
+  fixed by the `GARMIN_ACCOUNT_EMAIL` secret, not by anything in the app, so
+  nobody else can point it at themselves. Setup is in `scripts/README.md`.
+- Entries have ids like `garmin-sleep-2026-12-26` and `source: "garmin"`, in
+  the normal `entries` collection, so totals and the coach see them already.
+  `createdAt` is when it happened, so a first import doesn't push recent
+  entries out of the newest-400 list.
+- The person's own entry wins for that day. A deleted Garmin entry goes in
+  `meta/garmin.skip`. Replacing one from the Dashboard does not
+  (`removeEntry(id, { replacing: true })`).
+- Garmin's active calories include workouts, so cardio calories are taken off
+  the steps entry. `meta/garmin` also holds the status shown in Settings.
+- Don't put anything inside `.stat-card-label`: `pixel-theme.js` finds each
+  Dashboard card by that exact text.
+
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 
 A second AI tool opened its own PR against this repo (not Claude Code) —

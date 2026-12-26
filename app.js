@@ -7,7 +7,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
 import {
   getFirestore, collection, doc, addDoc, setDoc, getDoc, getDocs, deleteDoc,
-  query, where, orderBy, limit, onSnapshot, writeBatch, Timestamp
+  query, where, orderBy, limit, onSnapshot, writeBatch, arrayUnion, Timestamp
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
 import { assignSplit, formatSets, MUSCLE_LABEL_BY_SLOT, MUSCLE_GROUPS, SPLIT_ALGO_VERSION, EQUIPMENT_OPTIONS, EFFORT_LABEL } from "./gym.js";
 import { createGymDay } from "./gym-day.js";
@@ -688,6 +688,7 @@ function subscribeAll(uid) {
     savedMeals = docsOf(snap);
     foodView.render();
   });
+  watch(doc(db, "users", uid, "meta", "garmin"), (snap) => renderGarminStatus(snap.data()));
   watch(doc(db, "users", uid, "meta", "diet"), (snap) => {
     diet = snap.exists() ? snap.data() : null;
     dietReady = true;
@@ -815,6 +816,7 @@ function teardownSubscriptions() {
   coachDesk.reset();
   calendarEvents = [];
   calendarFeeds = [];
+  renderGarminStatus(null);
   customCategories = {};
 
   // Reset UI left over from a previous account in this same browser tab
@@ -882,8 +884,12 @@ async function addEntry(type, fields, dateKeyOverride) {
   });
 }
 
-async function removeEntry(id) {
+// `replacing`: the caller is about to add their own version, which the Garmin
+// sync already respects. Any other delete has to be remembered, or the next
+// sync would bring the entry back.
+async function removeEntry(id, { replacing = false } = {}) {
   if (!currentUid) return;
+  if (id.startsWith("garmin-") && !replacing) await setDoc(doc(db, "users", currentUid, "meta", "garmin"), { skip: arrayUnion(id) }, { merge: true });
   await deleteDoc(doc(db, "users", currentUid, "entries", id));
 }
 
@@ -1127,8 +1133,8 @@ function renderDashboard() {
     })
     .join("")
     + (dashboardEditingCard === "water" ? dashboardWaterEditHtml() : dashboardWaterCardHtml(water))
-    + (dashboardEditingCard === "steps" ? dashboardStepsEditHtml(activityEntry) : dashboardStepsCardHtml(steps))
-    + (dashboardEditingCard === "sleep" ? dashboardSleepEditHtml(sleepEntry) : dashboardSleepCardHtml(sleep))
+    + (dashboardEditingCard === "steps" ? dashboardStepsEditHtml(activityEntry) : dashboardStepsCardHtml(steps, activityEntry))
+    + (dashboardEditingCard === "sleep" ? dashboardSleepEditHtml(sleepEntry) : dashboardSleepCardHtml(sleep, sleepEntry))
     + (dashboardEditingCard === "weight" ? dashboardWeightEditHtml(weightEntry) : dashboardWeightCardHtml(weightEntry));
 
   wireDashboardStatEdits(container);
@@ -1193,7 +1199,10 @@ function dashboardWaterEditHtml() {
 // (matches the data model from when this lived in the Fitness tab's
 // Activity form — moved here per Adrian's ask so Steps follows the same
 // tap-to-edit pattern as Sleep/Weight instead of a separate-tab form).
-function dashboardStepsCardHtml(steps) {
+// Kept out of .stat-card-label: pixel-theme.js finds each card by that text.
+const fromGarmin = (entry) => (entry?.source === "garmin" ? ` <span class="from-garmin">from Garmin</span>` : "");
+
+function dashboardStepsCardHtml(steps, entry) {
   const goal = goals.stepsGoal;
   const hasGoal = !!goal;
   const pct = hasGoal ? barWidth(steps, goal) : 0;
@@ -1205,7 +1214,7 @@ function dashboardStepsCardHtml(steps) {
         ${hasGoal ? progressRingSvg(pct, { size: 44, stroke: 4 }) : ""}
       </div>
       <div class="stat-card-label">Steps</div>
-      <div class="stat-card-value">${steps}${hasGoal ? `<span class="stat-goal"> / ${goal}</span>` : ""}</div>
+      <div class="stat-card-value">${steps}${hasGoal ? `<span class="stat-goal"> / ${goal}</span>` : ""}${fromGarmin(entry)}</div>
       ${hasGoal ? `<div class="bar-track"><div class="bar-fill ${over ? "over" : ""}" style="width:${pct}%"></div></div>` : ""}
     </button>`;
 }
@@ -1223,7 +1232,7 @@ function dashboardStepsEditHtml(existing) {
     </div>`;
 }
 
-function dashboardSleepCardHtml(sleepHours) {
+function dashboardSleepCardHtml(sleepHours, entry) {
   const goal = goals.sleepGoal || 8;
   const pct = barWidth(sleepHours, goal);
   const over = sleepHours > goal;
@@ -1234,7 +1243,7 @@ function dashboardSleepCardHtml(sleepHours) {
         ${progressRingSvg(pct, { size: 44, stroke: 4 })}
       </div>
       <div class="stat-card-label">Sleep</div>
-      <div class="stat-card-value">${formatSleepHours(sleepHours) || "0h"}<span class="stat-goal"> / ${formatSleepHours(goal)}</span></div>
+      <div class="stat-card-value">${formatSleepHours(sleepHours) || "0h"}<span class="stat-goal"> / ${formatSleepHours(goal)}</span>${fromGarmin(entry)}</div>
       <div class="bar-track"><div class="bar-fill ${over ? "over" : ""}" style="width:${pct}%"></div></div>
     </button>`;
 }
@@ -1251,7 +1260,7 @@ function dashboardWeightCardHtml(weightEntry) {
         <span class="stat-card-icon">${icon("scale", { size: 18 })}</span>
       </div>
       <div class="stat-card-label">Weight</div>
-      <div class="stat-card-value">${weightEntry ? `${weightEntry.lb} lb` : "Not logged"}${goalText}</div>
+      <div class="stat-card-value">${weightEntry ? `${weightEntry.lb} lb` : "Not logged"}${goalText}${fromGarmin(weightEntry)}</div>
     </button>`;
 }
 
@@ -1326,7 +1335,7 @@ function wireDashboardStatEdits(container) {
       if (steps !== "") fields.steps = Number(steps);
       if (caloriesBurned !== "") fields.caloriesBurned = Number(caloriesBurned);
       const existing = entryForSelectedDate("activity");
-      if (existing) await removeEntry(existing.id);
+      if (existing) await removeEntry(existing.id, { replacing: true });
       await addEntry("activity", fields, dateKey);
       dashboardEditingCard = null;
       renderDashboard();
@@ -1345,7 +1354,7 @@ function wireDashboardStatEdits(container) {
       const wakeDateKey = selectedDateKey || todayKey();
       const hours = sleepDurationHours(bedtime, wake, wakeDateKey);
       const existing = entryForSelectedDate("sleep");
-      if (existing) await removeEntry(existing.id);
+      if (existing) await removeEntry(existing.id, { replacing: true });
       await addEntry("sleep", { bedtime, wake, hours }, wakeDateKey);
       dashboardEditingCard = null;
       renderDashboard();
@@ -1362,7 +1371,7 @@ function wireDashboardStatEdits(container) {
       if (!lb) return;
       const dateKey = selectedDateKey || todayKey();
       const existing = entryForSelectedDate("weight");
-      if (existing) await removeEntry(existing.id);
+      if (existing) await removeEntry(existing.id, { replacing: true });
       await addEntry("weight", { lb }, dateKey);
       dashboardEditingCard = null;
       renderDashboard();
@@ -1997,6 +2006,18 @@ document.getElementById("ecal-next")?.addEventListener("click", () => {
 // end time) updates live without needing a reload.
 setInterval(() => { renderDashCalendar(); renderDashDayPanel(); }, 60000);
 
+// The Garmin import is set up outside the app (scripts/README.md), so this
+// only shows up for the account it fills.
+function renderGarminStatus(garmin) {
+  const el = document.getElementById("goals-garmin");
+  el.hidden = !garmin?.lastTriedAt;
+  if (el.hidden) return;
+  const status = document.getElementById("goals-garmin-status");
+  const synced = garmin.lastSyncedAt ? `Last synced ${garmin.lastSyncedAt.toDate().toLocaleString()}.` : "";
+  status.textContent = [garmin.error, synced].filter(Boolean).join(" ");
+  status.classList.toggle("error", !!garmin.error);
+}
+
 // ---------------------------------------------------------------------
 // Imported calendar feeds
 // ---------------------------------------------------------------------
@@ -2206,7 +2227,7 @@ function renderTodayEntries() {
   const entryRows = today
     .map((e) => `
       <li class="entry-row">
-        <span>${describeEntry(e)}</span>
+        <span>${describeEntry(e)}${fromGarmin(e)}</span>
         <button class="remove-btn" data-remove-id="${e.id}" title="Delete">&times;</button>
       </li>`)
     .join("");
@@ -2905,7 +2926,7 @@ function renderGymCardioEntries() {
   list.innerHTML = today
     .map((e) => `
       <li class="entry-row">
-        <span>${describeEntry(e)}</span>
+        <span>${describeEntry(e)}${fromGarmin(e)}</span>
         <button class="remove-btn" data-remove-id="${e.id}" title="Delete">&times;</button>
       </li>`)
     .join("");
