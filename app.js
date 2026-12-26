@@ -7,13 +7,16 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
 import {
   getFirestore, collection, doc, addDoc, setDoc, getDoc, getDocs, deleteDoc,
-  query, orderBy, limit, onSnapshot, writeBatch, Timestamp
+  query, where, orderBy, limit, onSnapshot, writeBatch, Timestamp
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
-import { assignSplit, targetFor, MUSCLE_LABEL_BY_SLOT, MUSCLE_GROUPS, SPLIT_ALGO_VERSION, EQUIPMENT_OPTIONS, searchExercises } from "./gym.js";
+import { assignSplit, formatSets, MUSCLE_LABEL_BY_SLOT, MUSCLE_GROUPS, SPLIT_ALGO_VERSION, EQUIPMENT_OPTIONS, EFFORT_LABEL } from "./gym.js";
+import { createGymDay } from "./gym-day.js";
+import { createFoodView } from "./food.js";
+import { createCoachDesk } from "./coach-desk.js";
+import { esc } from "./ui.js";
 import { computeDailyGoals, GOAL_LABELS } from "./nutrition.js";
 import { parseICS, normalizeFeedUrl, occursOnDate, isEventExpired, generateRecurrenceDates, DEFAULT_EVENT_COLOR, DEFAULT_FEED_COLOR, GYM_EVENT_COLOR } from "./calendar.js";
-import { USDA_API_KEY } from "./usda-config.js";
-import { WARMUPS_BY_DAYTYPE, COOLDOWNS_BY_DAYTYPE, CARDIO_WARMUP, CARDIO_COOLDOWN, DAILY_STRETCH_ROUTINE } from "./warmups.js";
+import { CARDIO_WARMUP, CARDIO_COOLDOWN, DAILY_STRETCH_ROUTINE } from "./warmups.js";
 import { COACH_AVATARS, coachAvatarById } from "./coach-avatars.js";
 import { icon, progressRingSvg, mountainIllustrationSvg } from "./icons.js";
 
@@ -42,17 +45,18 @@ if ("serviceWorker" in navigator) {
 // State
 // ---------------------------------------------------------------------
 let currentUid = null;
-let unsubEntries = null;
-let unsubGoals = null;
-let unsubCoach = null;
-let unsubProfile = null;
-let unsubSplit = null;
-let unsubWorkouts = null;
-let unsubCalEvents = null;
-let unsubCalFeeds = null;
-let unsubCategories = null;
+let unsubscribers = [];      // every live Firestore listener except the per-day one below
+let unsubDayEntries = null;  // the selected day's own entries — see watchSelectedDay
 
-let entries = [];      // last 200 log entries (food/water/weight/activity/vitamin), newest first
+let entries = [];      // recentEntries + dayEntries merged, newest first — what everything below reads
+let recentEntries = []; // the newest 400 log entries (food/water/weight/activity/vitamin)
+let dayEntries = [];    // the selected day's entries, however old that day is
+let dayNotes = {};      // { dateKey: text } — the Log tab's day note
+let savedMeals = [];    // "My meals" — foods this account saved to log again
+let diet = null;        // the Diet panel's meals; null until loaded or first edited
+let dietReady = false;
+let coachRequests = []; // questions / meal photos sent to the coach, newest first
+let exercisePrefs = {}; // per-exercise targets, hidden ones, pinned defaults, made-up ones
 let goals = {};        // daily goals + vitamin list + goal type + availability
 let coachNotes = [];   // generated weekly notes, newest first
 let profile = null;    // bio: age/sex/height/starting weight — null until onboarding finishes
@@ -61,19 +65,11 @@ let workoutLogs = [];  // one doc per logged gym day, newest first
 let calendarEvents = []; // everything-calendar events, manual + imported-from-feed
 let calendarFeeds = [];  // imported calendar subscriptions (label, url, color)
 
-// All targetFor() calls route through this so "smallest weight jump
-// available" (Goals) is applied consistently everywhere a progression
-// target is computed, not just in one place.
-function targetForUser(history, exerciseMeta) {
-  return targetFor(history, exerciseMeta, goals.minIncrementLb || 0);
-}
 let workoutLogsReady = false; // has the live workoutLogs subscription delivered its first real snapshot yet
 
 let exerciseCatalog = [];
 let exerciseById = new Map();
 let foodCatalog = [];
-let foodById = new Map();
-let dietPicks = {}; // { breakfast: id, lunch: id, dinner: id, snack1: id, snack2: id } — per-device, not synced
 
 // One shared calendar/selected-date pair for both the Dashboard's
 // everything-calendar and the Gym tab's day panel — the Gym tab no longer
@@ -110,8 +106,7 @@ const catalogReady = fetchJsonWithRetry("exercises.json")
 const foodCatalogReady = fetchJsonWithRetry("foods.json")
   .then((list) => {
     foodCatalog = list;
-    foodById = new Map(list.map((f) => [f.id, f]));
-    renderDietSuggestions();
+    foodView.render();
   })
   .catch((err) => console.error("Could not load food catalog", err));
 
@@ -203,6 +198,7 @@ function showAuthError(err) {
 onAuthStateChanged(auth, (user) => {
   if (user) {
     currentUid = user.uid;
+    if (!selectedDateKey) selectedDateKey = todayKey();
     document.getElementById("auth-screen").hidden = true;
     subscribeAll(user.uid);
   } else {
@@ -268,7 +264,7 @@ function renderEquipmentChips(container, selectedEquipment, onToggle) {
 // customized, else the global default — so assignSplit can suggest
 // differently per day (home dumbbells Monday, full gym Wednesday, etc).
 function equipmentForScheduledDays(preferredDays, defaultEquipment, equipmentByDay) {
-  return preferredDays.map((weekday) => equipmentByDay?.[weekday] || defaultEquipment);
+  return preferredDays.map((weekday) => equipmentByDay?.[weekday] || (defaultEquipment?.length ? defaultEquipment : EQUIPMENT_OPTIONS)); // nothing saved yet = full gym
 }
 
 async function rebuildSplit(daysPerWeek, equipmentList) {
@@ -643,18 +639,43 @@ document.getElementById("onboarding-continue-btn").addEventListener("click", () 
 function subscribeAll(uid) {
   teardownSubscriptions();
 
-  const entriesQuery = query(collection(db, "users", uid, "entries"), orderBy("createdAt", "desc"), limit(200));
-  unsubEntries = onSnapshot(entriesQuery, (snap) => {
-    entries = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    renderDashboard();
-    renderTodayEntries();
-    renderFoodEntries();
-    renderVitaminChips();
-    renderGymCardioEntries();
+  const mine = (...path) => collection(db, "users", uid, ...path);
+  const watch = (ref, onData) => unsubscribers.push(onSnapshot(ref, onData, (err) => console.error("Live sync stopped", err)));
+  const docsOf = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  watch(query(mine("entries"), orderBy("createdAt", "desc"), limit(400)), (snap) => {
+    recentEntries = docsOf(snap);
+    entriesChanged();
+  });
+  watchSelectedDay();
+
+  watch(query(mine("dayNotes"), orderBy("dateKey", "desc"), limit(200)), (snap) => {
+    dayNotes = Object.fromEntries(docsOf(snap).map((n) => [n.dateKey, n.text || ""]));
+    renderDayNote();
+    coachDesk.render();
+  });
+  watch(query(mine("foods"), orderBy("name", "asc")), (snap) => {
+    savedMeals = docsOf(snap);
+    foodView.render();
+  });
+  watch(doc(db, "users", uid, "meta", "diet"), (snap) => {
+    diet = snap.exists() ? snap.data() : null;
+    dietReady = true;
+    foodView.render();
+  });
+  watch(doc(db, "users", uid, "meta", "exercisePrefs"), (snap) => {
+    exercisePrefs = snap.exists() ? snap.data() : {};
+    gymDay.refresh();
+    renderWeeklyVolume();
+  });
+  watch(query(mine("coachRequests"), orderBy("createdAt", "desc"), limit(40)), (snap) => {
+    coachRequests = docsOf(snap);
+    coachDesk.render();
+    foodView.renderRequests();
   });
 
   const goalsRef = doc(db, "users", uid, "meta", "goals");
-  unsubGoals = onSnapshot(goalsRef, (snap) => {
+  watch(goalsRef, (snap) => {
     goals = snap.exists() ? snap.data() : {};
     // Cross-device theme sync: the account's stored choice wins over
     // whatever this device had locally (OS preference or an older local
@@ -674,17 +695,20 @@ function subscribeAll(uid) {
     maybeRebuildStaleSplit();
     drawSettingsAvatarPicker();
     renderCoachAvatarBadges();
+    foodView.render(); // shows the daily goal
+    gymDay.refresh(); // preferred days, equipment and owned dumbbells all shape the day panel
+    coachDesk.render();
   });
 
   const coachQuery = query(collection(db, "users", uid, "coachNotes"), orderBy("createdAt", "desc"), limit(20));
-  unsubCoach = onSnapshot(coachQuery, (snap) => {
+  watch(coachQuery, (snap) => {
     coachNotes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderCoachNotes();
     renderCoachReviewBanner();
   });
 
   const profileRef = doc(db, "users", uid, "profile", "me");
-  unsubProfile = onSnapshot(profileRef, (snap) => {
+  watch(profileRef, (snap) => {
     profile = snap.exists() ? snap.data() : null;
     updateScreenVisibility();
     fillGoalsForm();
@@ -692,18 +716,9 @@ function subscribeAll(uid) {
   });
 
   const splitRef = doc(db, "users", uid, "split", "current");
-  unsubSplit = onSnapshot(splitRef, (snap) => {
+  watch(splitRef, (snap) => {
     split = snap.exists() ? snap.data() : null;
-    // gymDraft caches picks/sets built from whatever `split` was at the time
-    // — if availability/equipment changes (or the per-weekday exercise
-    // rotation below picks something new) rebuild split/current while the
-    // Fitness tab is already open on today's date/dayType, the dateKey/
-    // dayType guard in renderGymDayPanel() never notices the *data behind*
-    // that dayType changed, so it kept showing stale picks until a reload.
-    // Dropping gymDraft here forces the next render to rebuild it from the
-    // fresh split (matches the same reset `workoutLogsReady` already does
-    // for the equivalent first-load case).
-    gymDraft = null;
+    gymDay.refresh(); // an untouched day is rebuilt from the new split; one being edited is kept
     renderGym();
     renderDashCalendar(); // the dashboard calendar overlays scheduled gym days too
     maybeRebuildStaleSplit();
@@ -711,25 +726,21 @@ function subscribeAll(uid) {
   });
 
   const workoutsQuery = query(collection(db, "users", uid, "workoutLogs"), orderBy("dateKey", "desc"), limit(200));
-  unsubWorkouts = onSnapshot(workoutsQuery, (snap) => {
+  watch(workoutsQuery, (snap) => {
     workoutLogs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    // gymDraft gets built (and cached by dateKey+dayType) from whatever's
-    // in `workoutLogs` the moment the Gym tab first renders — which can
-    // happen before this listener's first delivery. Force exactly one
-    // rebuild once real data arrives, so a previously-saved day (extras
-    // included) doesn't get permanently masked by an empty draft built
-    // from the pre-load state (confirmed via testing: without this, a
-    // saved "extra" exercise silently vanished on reload).
-    if (!workoutLogsReady) { workoutLogsReady = true; gymDraft = null; }
+    workoutLogsReady = true;
+    gymDay.refresh();
     renderGym();
     renderDashCalendar();
     renderDashDayPanel();
     renderWorkoutPlanPanel();
     renderTodayEntries(); // Log tab's journal includes the day's gym sets too
+    renderDayNote();
+    coachDesk.render();
   });
 
   const eventsQuery = query(collection(db, "users", uid, "calendarEvents"), orderBy("dateKey", "desc"), limit(500));
-  unsubCalEvents = onSnapshot(eventsQuery, (snap) => {
+  watch(eventsQuery, (snap) => {
     calendarEvents = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderDashCalendar();
     renderDashDayPanel();
@@ -737,35 +748,40 @@ function subscribeAll(uid) {
   });
 
   const feedsQuery = query(collection(db, "users", uid, "calendarFeeds"), orderBy("createdAt", "asc"));
-  unsubCalFeeds = onSnapshot(feedsQuery, (snap) => {
+  watch(feedsQuery, (snap) => {
     calendarFeeds = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderCalendarFeeds();
   });
 
   const categoriesRef = doc(db, "users", uid, "meta", "categories");
-  unsubCategories = onSnapshot(categoriesRef, (snap) => {
+  watch(categoriesRef, (snap) => {
     customCategories = snap.exists() ? snap.data() : {};
   });
 }
 
 function teardownSubscriptions() {
-  if (unsubEntries) unsubEntries();
-  if (unsubGoals) unsubGoals();
-  if (unsubCoach) unsubCoach();
-  if (unsubProfile) unsubProfile();
-  if (unsubSplit) unsubSplit();
-  if (unsubWorkouts) unsubWorkouts();
-  if (unsubCalEvents) unsubCalEvents();
-  if (unsubCalFeeds) unsubCalFeeds();
-  if (unsubCategories) unsubCategories();
+  unsubscribers.forEach((stop) => stop());
+  unsubscribers = [];
+  if (unsubDayEntries) unsubDayEntries();
+  unsubDayEntries = null;
   entries = [];
+  recentEntries = [];
+  dayEntries = [];
+  dayNotes = {};
+  savedMeals = [];
+  diet = null;
+  dietReady = false;
+  coachRequests = [];
+  exercisePrefs = {};
   goals = {};
   coachNotes = [];
   profile = null;
   split = null;
   workoutLogs = [];
   workoutLogsReady = false;
-  gymDraft = null;
+  gymDay.reset();
+  foodView.reset();
+  coachDesk.reset();
   calendarEvents = [];
   calendarFeeds = [];
   customCategories = {};
@@ -781,11 +797,9 @@ function teardownSubscriptions() {
   drawSettingsAvatarPicker();
   renderCoachAvatarBadges();
   resetDeleteAccountUi();
-  loadDietPicks();
-  renderDietSuggestions();
   renderDashboard();
   renderTodayEntries();
-  renderFoodEntries();
+  renderDayNote();
   renderVitaminChips();
   renderGym();
   fillGoalsForm();
@@ -794,6 +808,37 @@ function teardownSubscriptions() {
   renderDashCalendar();
   renderCalendarFeeds();
   syncLogDatePickers();
+}
+
+// The live list only covers the newest entries, so a day further back than
+// that would look empty even though it isn't. Whatever day is selected gets
+// its own listener and the two are merged by id.
+let watchedDayKey = null;
+function watchSelectedDay() {
+  const key = selectedDateKey || todayKey();
+  if (!currentUid || (unsubDayEntries && watchedDayKey === key)) return;
+  if (unsubDayEntries) unsubDayEntries();
+  watchedDayKey = key;
+  dayEntries = [];
+  unsubDayEntries = onSnapshot(
+    query(collection(db, "users", currentUid, "entries"), where("dateKey", "==", key)),
+    (snap) => {
+      dayEntries = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      entriesChanged();
+    },
+    (err) => console.error("Could not load that day", err)
+  );
+}
+
+function entriesChanged() {
+  const byId = new Map([...dayEntries, ...recentEntries].map((e) => [e.id, e]));
+  entries = [...byId.values()].sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  renderDashboard();
+  renderTodayEntries();
+  foodView.renderEntries();
+  renderVitaminChips();
+  renderGymCardioEntries();
+  coachDesk.render();
 }
 
 async function addEntry(type, fields, dateKeyOverride) {
@@ -919,19 +964,33 @@ function syncLogDatePickers() {
 }
 
 function setSelectedDate(dateKey) {
-  selectedDateKey = dateKey;
+  selectedDateKey = dateKey || todayKey(); // clearing the native date input sends ""
+  watchSelectedDay();
   syncLogDatePickers();
+  renderDayNote();
   renderDashCalendar();
   renderDashDayPanel();
   renderGym();
   renderTodayEntries();
-  renderFoodEntries();
-  renderDietSuggestions();
+  foodView.renderEntries();
+  renderVitaminChips();
   renderFoodDateHeader();
+  renderDashboard();
 }
 
 document.getElementById("log-log-date")?.addEventListener("change", (e) => setSelectedDate(e.target.value));
 document.getElementById("log-log-date-today")?.addEventListener("click", () => setSelectedDate(todayKey()));
+
+// Left open overnight (installed on a phone, it usually is), the app would
+// keep logging to yesterday. Coming back on a new day moves "today" along,
+// but a day you picked yourself stays put.
+let dayAtLastLook = todayKey();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  const now = todayKey();
+  if (now !== dayAtLastLook && selectedDateKey === dayAtLastLook) setSelectedDate(now);
+  dayAtLastLook = now;
+});
 
 // ---------------------------------------------------------------------
 // Dashboard
@@ -1434,7 +1493,7 @@ function renderMealsList() {
       (m) => `
       <button type="button" class="meal-item" data-switch-view="food">
         <span class="meal-icon">${icon("utensils", { size: 16 })}</span>
-        <span class="meal-text">${m.name}<span class="subtle">${m.calories || 0} cal &middot; ${m.protein || 0}g protein</span></span>
+        <span class="meal-text">${esc(m.name)}<span class="subtle">${m.calories || 0} cal &middot; ${m.protein || 0}g protein</span></span>
         <span class="tab-icon">${icon("chevron-right", { size: 16 })}</span>
       </button>`
     )
@@ -1862,13 +1921,9 @@ function gymLogDetailsHtml(dateKey) {
   const log = logForDate(dateKey);
   if (!log) return "";
   const rows = (log.entries || [])
-    .map((e) => {
-      const name = e.exerciseName || exerciseById.get(e.exerciseId)?.name || "Exercise";
-      const setsLabel = (e.sets || []).map((s) => `${s.w || 0}x${s.r || 0}`).join(", ") || "no sets logged";
-      return `<li>${name} — ${setsLabel}</li>`;
-    })
+    .map((e) => `<li>${esc(e.exerciseName || exerciseFor(e.exerciseId)?.name || "Exercise")}: ${formatSets(e)}${e.note ? `<br />${esc(e.note)}` : ""}</li>`)
     .join("");
-  return `<details><summary class="link-btn" style="display:inline;">View details</summary><ul class="subtle small">${rows}</ul>${log.notes ? `<p class="subtle small">Notes: ${log.notes}</p>` : ""}</details>`;
+  return `<details><summary class="link-btn" style="display:inline;">View details</summary><ul class="subtle small">${rows}</ul>${noteForDate(dateKey) ? `<p class="subtle small">Day note: ${esc(noteForDate(dateKey))}</p>` : ""}</details>`;
 }
 
 function renderDashDayPanel() {
@@ -1890,10 +1945,10 @@ function renderDashDayPanel() {
           <li class="entry-row ${expired ? "expired" : ""}">
             <span>
               <span class="cal-dot" style="background:${e.color || DEFAULT_EVENT_COLOR}"></span>
-              <strong>${e.title}</strong>
+              <strong>${esc(e.title)}</strong>
               ${e.recurring ? `<span class="subtle small">(recurring)</span>` : ""}
               ${timeLabel ? `<span class="subtle small"> — ${timeLabel}</span>` : ""}
-              ${e.notes ? `<br/><span class="subtle small">${e.notes}</span>` : ""}
+              ${e.notes ? `<br/><span class="subtle small">${esc(e.notes)}</span>` : ""}
               ${e.gym
                 ? e.logged
                   ? `<br/>${gymLogDetailsHtml(dateKey)}`
@@ -2162,8 +2217,7 @@ document.querySelectorAll("[data-quick-ml]").forEach((btn) => {
 // delete helper for it — correcting a workout day happens on the Fitness
 // tab itself, where the whole day's log is editable.
 function describeGymLogEntry(e) {
-  const setsText = e.sets.map((s) => `${s.w}×${s.r}`).join(", ");
-  return `🏋 ${e.exerciseName || "Exercise"} — ${setsText}`;
+  return `🏋 ${esc(e.exerciseName || "Exercise")}: ${formatSets(e)}${e.effort ? ` · ${EFFORT_LABEL[e.effort] || ""}` : ""}${e.note ? `<br /><span class="entry-meta">${esc(e.note)}</span>` : ""}`;
 }
 
 // The Log tab is the detailed, date-navigable journal of *everything* for
@@ -2193,7 +2247,7 @@ function renderTodayEntries() {
   const gymRows = gymLog
     ? gymLog.entries
         .map((e) => `<li class="entry-row"><span>${describeGymLogEntry(e)}</span></li>`)
-        .join("") + (gymLog.notes ? `<li class="entry-row subtle">📝 ${gymLog.notes}</li>` : "")
+        .join("")
     : "";
 
   list.innerHTML = entryRows + gymRows;
@@ -2203,242 +2257,56 @@ function renderTodayEntries() {
   });
 }
 
-function renderFoodEntries() {
-  const list = document.getElementById("food-entries");
-  const heading = document.getElementById("food-entries-heading");
-  if (heading) heading.textContent = `${selectedDateLabel()}'s food`;
-  const today = entriesForSelectedDate().filter((e) => e.type === "food");
-  if (!today.length) {
-    list.innerHTML = `<li class="entry-row subtle">Nothing logged yet${selectedDateKey && selectedDateKey !== todayKey() ? "" : " today"}.</li>`;
-    return;
-  }
-  list.innerHTML = today
-    .map((e) => `
-      <li class="entry-row">
-        <span>${describeEntry(e)}</span>
-        <button class="remove-btn" data-remove-id="${e.id}" title="Delete">&times;</button>
-      </li>`)
-    .join("");
-
-  list.querySelectorAll("[data-remove-id]").forEach((btn) => {
-    btn.addEventListener("click", () => removeEntry(btn.dataset.removeId));
-  });
-}
-
 // ---------------------------------------------------------------------
-// Manual food entry's auto-estimate — looks up whatever name you typed
-// against the USDA FoodData Central database (free, no key-management
-// server needed: it sets CORS headers for direct browser fetches, unlike
-// the calendar-feed situation) and pre-fills calories/protein from the
-// closest match's per-100g values. Still fully editable — this is a
-// convenience estimate, not an exact measurement, since portion size is
-// never known from a name alone.
+// Day note — one free-text note per day, whether or not it was a gym day.
+// (How a particular exercise felt goes on that exercise, in Fitness.) Notes
+// written under the old "today's session" box are still on their workout and
+// show here until that day's note is edited.
 // ---------------------------------------------------------------------
-function debounce(fn, ms) {
-  let t;
-  return (...args) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...args), ms);
-  };
+function noteForDate(dateKey) {
+  return dayNotes[dateKey] ?? logForDate(dateKey)?.notes ?? "";
 }
-
-// People type things like "2 servings of tyson chicken tenders," not just
-// a bare food name — strip the leading quantity/filler so the search term
-// that actually reaches USDA is just "tyson chicken tenders".
-function stripQuantityPrefix(q) {
-  return q.replace(/^\s*\d+(\.\d+)?\s*(servings?|cups?|oz|ounces?|grams?|g|lbs?|pounds?|pieces?|slices?|tbsp|tablespoons?|tsp|teaspoons?)?\s*(of\s+)?/i, "").trim() || q;
+function renderDayNote() {
+  const box = document.getElementById("day-note");
+  const key = selectedDateKey || todayKey();
+  const heading = document.getElementById("day-note-heading");
+  if (heading) heading.textContent = key === todayKey() ? "How was today?" : `How was ${selectedDateLabel()}?`;
+  if (!box) return;
+  // Never replace what someone is in the middle of typing for this same day.
+  if (box.dataset.dateKey === key && box.dataset.dirty) return;
+  if (box.dataset.dateKey !== key) document.getElementById("day-note-status").textContent = "";
+  box.dataset.dateKey = key;
+  delete box.dataset.dirty;
+  box.value = noteForDate(key);
 }
-
-async function searchUsdaFoodsWithDataType(query, dataType) {
-  const url = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(USDA_API_KEY)}&query=${encodeURIComponent(query)}&pageSize=6${dataType ? `&dataType=${dataType}` : ""}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  return (data.foods || [])
-    .map((f) => {
-      const kcal = f.foodNutrients.find((n) => n.nutrientId === 1008)?.value;
-      const protein = f.foodNutrients.find((n) => n.nutrientId === 1003)?.value;
-      return { description: f.description, kcalPer100g: kcal, proteinPer100g: protein };
-    })
-    .filter((f) => f.kcalPer100g != null);
-}
-
-// Foundation/SR Legacy are generic foods (less noisy, more reliable macros)
-// — tried first. A brand name like "Tyson" only exists in Branded data, so
-// that's the fallback, not the default (it's noisier: packaging variants,
-// odd serving sizes, prepared-meal combos).
-async function searchUsdaFoods(rawQuery) {
-  const query = stripQuantityPrefix(rawQuery);
-  const generic = await searchUsdaFoodsWithDataType(query, "Foundation,SR%20Legacy");
-  if (generic.length) return generic;
-  return searchUsdaFoodsWithDataType(query, "Branded");
-}
-
-const foodNameInput = document.getElementById("food-name-input");
-const foodUsdaResultsEl = document.getElementById("food-usda-results");
-if (foodNameInput && foodUsdaResultsEl) {
-  const runSearch = debounce(async (q) => {
-    if (q.trim().length < 3) {
-      foodUsdaResultsEl.innerHTML = "";
-      return;
-    }
-    if (USDA_API_KEY === "YOUR_API_KEY_HERE") {
-      foodUsdaResultsEl.innerHTML = `<p class="subtle small">Auto-estimate isn't set up yet — add a free USDA API key to <code>usda-config.js</code> (see README) to enable it. You can still type calories/protein yourself.</p>`;
-      return;
-    }
-    let results;
-    try {
-      results = await searchUsdaFoods(q.trim());
-    } catch (err) {
-      foodUsdaResultsEl.innerHTML = `<p class="subtle small">Couldn't reach the food database right now — type calories/protein yourself for now.</p>`;
-      return;
-    }
-    if (foodNameInput.value.trim() !== q.trim()) return; // stale response, input moved on
-    foodUsdaResultsEl.innerHTML = results.length
-      ? `<ul class="entry-list">${results
-          .map(
-            (r, i) => `
-          <li class="entry-row">
-            <span>${r.description} <span class="subtle small">(~100g: ${Math.round(r.kcalPer100g)} kcal, ${(r.proteinPer100g ?? 0).toFixed(1)}g protein)</span></span>
-            <button type="button" class="btn ghost small" data-pick-usda="${i}">Use this</button>
-          </li>`
-          )
-          .join("")}</ul>`
-      : `<p class="subtle small">No match in the food database — type calories/protein yourself.</p>`;
-    foodUsdaResultsEl.querySelectorAll("[data-pick-usda]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const r = results[Number(btn.dataset.pickUsda)];
-        const form = document.getElementById("form-food");
-        form.calories.value = Math.round(r.kcalPer100g);
-        form.protein.value = (r.proteinPer100g ?? 0).toFixed(1);
-        document.getElementById("food-estimate-note").hidden = false;
-        foodUsdaResultsEl.innerHTML = "";
-      });
-    });
-  }, 450);
-  foodNameInput.addEventListener("input", (e) => {
-    document.getElementById("food-estimate-note").hidden = true;
-    runSearch(e.target.value);
-  });
-}
-
-// ---------------------------------------------------------------------
-// Diet suggestions — a curated, varied food catalog (foods.json), picked
-// per slot and shuffleable, logged with one tap. Per-device only (like
-// Lift Log's meal builder) — not synced, since it's just "what am I
-// thinking of eating," not real data.
-// ---------------------------------------------------------------------
-const DIET_SLOTS = [
-  { key: "breakfast", label: "Breakfast", category: "breakfast" },
-  { key: "lunch", label: "Lunch", category: "lunch" },
-  { key: "dinner", label: "Dinner", category: "dinner" },
-  { key: "snack1", label: "Snack 1", category: "snack" },
-  { key: "snack2", label: "Snack 2", category: "snack" }
-];
-
-function dietPicksStorageKey() {
-  return `upkeep.dietPicks.${currentUid}`;
-}
-
-function loadDietPicks() {
-  if (!currentUid) { dietPicks = {}; return; }
-  try {
-    dietPicks = JSON.parse(localStorage.getItem(dietPicksStorageKey())) || {};
-  } catch {
-    dietPicks = {};
-  }
-}
-
-function saveDietPicks() {
+document.getElementById("day-note").addEventListener("input", (e) => {
+  e.target.dataset.dirty = "1";
+  document.getElementById("day-note-status").textContent = "Not saved yet.";
+});
+document.getElementById("day-note-save").addEventListener("click", async () => {
+  const box = document.getElementById("day-note");
+  const status = document.getElementById("day-note-status");
   if (!currentUid) return;
+  const dateKey = box.dataset.dateKey;
   try {
-    localStorage.setItem(dietPicksStorageKey(), JSON.stringify(dietPicks));
-  } catch { /* localStorage unavailable — picks just won't persist across reloads */ }
-}
-
-function foodsInCategory(category) {
-  return foodCatalog.filter((f) => f.category === category);
-}
-
-function pickForSlot(slot, excludeId) {
-  const options = foodsInCategory(slot.category);
-  if (!options.length) return null;
-  const current = dietPicks[slot.key];
-  const pool = options.filter((f) => f.id !== (excludeId ?? current)) ;
-  const chosen = pool.length ? pool[Math.floor(Math.random() * pool.length)] : options[0];
-  return chosen.id;
-}
-
-function renderDietSuggestions() {
-  const el = document.getElementById("diet-suggestions");
-  if (!el) return;
-  if (!foodCatalog.length) {
-    el.innerHTML = `<p class="subtle">Loading diet suggestions...</p>`;
-    return;
+    await setDoc(doc(db, "users", currentUid, "dayNotes", dateKey), { dateKey, text: box.value.trim(), updatedAt: Timestamp.now() });
+    delete box.dataset.dirty;
+    status.textContent = "Saved. Your coach reads these.";
+  } catch (err) {
+    console.error("Could not save the day note", err);
+    status.textContent = "Couldn't save. Check your connection and try again.";
   }
-
-  el.innerHTML = DIET_SLOTS.map((slot) => {
-    const options = foodsInCategory(slot.category);
-    if (!dietPicks[slot.key] || !foodById.get(dietPicks[slot.key])) {
-      dietPicks[slot.key] = options[0]?.id;
-    }
-    const food = foodById.get(dietPicks[slot.key]);
-    if (!food) return "";
-    const optionsHtml = options
-      .map((f) => `<option value="${f.id}" ${f.id === food.id ? "selected" : ""}>${f.name} (${f.calories} kcal, ${f.protein}g)</option>`)
-      .join("");
-
-    return `
-      <div class="log-form">
-        <h3>${slot.label}</h3>
-        <select data-diet-slot="${slot.key}">${optionsHtml}</select>
-        <p class="subtle small">${food.detail}</p>
-        <p class="subtle small"><strong>${food.calories} kcal, ${food.protein}g protein</strong></p>
-        <div class="row">
-          <button type="button" class="btn ghost small" data-diet-shuffle="${slot.key}">Shuffle</button>
-          <button type="button" class="btn primary small" data-diet-log="${slot.key}">Log this</button>
-        </div>
-      </div>`;
-  }).join("");
-
-  el.querySelectorAll("[data-diet-slot]").forEach((sel) => {
-    sel.addEventListener("change", (e) => {
-      dietPicks[e.target.dataset.dietSlot] = Number(e.target.value);
-      saveDietPicks();
-      renderDietSuggestions();
-    });
-  });
-  el.querySelectorAll("[data-diet-shuffle]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const slot = DIET_SLOTS.find((s) => s.key === btn.dataset.dietShuffle);
-      dietPicks[slot.key] = pickForSlot(slot);
-      saveDietPicks();
-      renderDietSuggestions();
-    });
-  });
-  el.querySelectorAll("[data-diet-log]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const food = foodById.get(dietPicks[btn.dataset.dietLog]);
-      if (food) addEntry("food", { name: food.name, calories: food.calories, protein: food.protein });
-    });
-  });
-}
-
-document.getElementById("food-shuffle-all-btn").addEventListener("click", () => {
-  DIET_SLOTS.forEach((slot) => { dietPicks[slot.key] = pickForSlot(slot); });
-  saveDietPicks();
-  renderDietSuggestions();
 });
 
 function describeEntry(e) {
   switch (e.type) {
-    case "food": return `🍽 ${e.name} — ${e.calories || 0} kcal${e.protein ? `, ${e.protein}g protein` : ""}`;
+    case "food": return `🍽 ${esc(e.name)} — ${e.calories || 0} kcal${e.protein ? `, ${e.protein}g protein` : ""}`;
     case "water": return `💧 ${e.ml}ml water`;
     case "weight": return `⚖ ${e.lb} lb`;
     case "activity": return `🚶 ${e.steps ? `${e.steps} steps` : ""}${e.steps && e.caloriesBurned ? ", " : ""}${e.caloriesBurned ? `${e.caloriesBurned} kcal burned` : ""}`;
-    case "cardio": return `🏃 ${e.cardioType || "Cardio"} — ${e.durationMin || 0} min${e.distanceMi ? `, ${e.distanceMi} mi` : ""}${e.caloriesBurned ? `, ${e.caloriesBurned} kcal burned` : ""}`;
-    case "vitamin": return `💊 ${e.name}`;
-    case "stretch": return `🧘 ${e.name}`;
+    case "cardio": return `🏃 ${esc(e.cardioType || "Cardio")}${e.packLb ? ` with ${Number(e.packLb)} lb` : ""} — ${e.durationMin || 0} min${e.distanceMi ? `, ${e.distanceMi} mi` : ""}${e.caloriesBurned ? `, ${e.caloriesBurned} kcal burned` : ""}${e.notes ? `<br /><span class="entry-meta">${esc(e.notes)}</span>` : ""}`;
+    case "vitamin": return `💊 ${esc(e.name)}`;
+    case "stretch": return `🧘 ${esc(e.name)}`;
     case "sleep": {
       // hours is normally computed and stored at log time, but recompute
       // from bedtime/wake here too — belt and suspenders against any entry
@@ -2469,7 +2337,7 @@ function renderVitaminChips() {
     return list
       .map((name) => {
         const takenEntry = taken.find((e) => e.name === name);
-        return `<button class="chip-btn ${takenEntry ? "taken" : ""}" data-vitamin="${name}" data-entry-id="${takenEntry ? takenEntry.id : ""}">${takenEntry ? "✓ " : ""}${name}</button>`;
+        return `<button class="chip-btn ${takenEntry ? "taken" : ""}" data-vitamin="${esc(name)}" data-entry-id="${takenEntry ? takenEntry.id : ""}">${takenEntry ? "✓ " : ""}${esc(name)}</button>`;
       })
       .join("");
   }
@@ -2607,6 +2475,7 @@ function fillGoalsForm() {
   drawGoalsDays();
 
   goalsForm.minIncrementLb.value = goals.minIncrementLb ?? "";
+  goalsForm.dumbbells.value = (goals.dumbbells || []).join(", ");
   goalsEquipment = goals.equipment && goals.equipment.length ? goals.equipment : EQUIPMENT_OPTIONS.slice();
   goalsEquipmentByDay = { ...(goals.equipmentByDay || {}) };
   goalsEquipmentEditingDay = "default";
@@ -2639,6 +2508,7 @@ goalsForm.addEventListener("submit", async (e) => {
     !== JSON.stringify(priorEquipment.slice().sort())
     || JSON.stringify(selectedEquipmentByDay) !== JSON.stringify(goals.equipmentByDay || {});
   const minIncrementLb = Number(data.get("minIncrementLb")) || null;
+  const dumbbells = [...new Set((data.get("dumbbells") || "").split(/[^\d.]+/).map(Number).filter((n) => n > 0 && n < 300))].sort((a, b) => a - b);
   const minIncrementChanged = minIncrementLb !== (goals.minIncrementLb ?? null);
   const goalType = data.get("goalType");
   const activityLevel = data.get("activityLevel");
@@ -2695,7 +2565,8 @@ goalsForm.addEventListener("submit", async (e) => {
     preferredDays: selectedDays,
     equipment: selectedEquipment,
     equipmentByDay: selectedEquipmentByDay,
-    minIncrementLb
+    minIncrementLb,
+    dumbbells
   }, { merge: true });
 
   if ((availabilityChanged || equipmentChanged) && selectedDays.length) {
@@ -2761,12 +2632,9 @@ deleteForm.addEventListener("submit", async (e) => {
     await reauthenticateWithCredential(auth.currentUser, credential);
 
     const uid = currentUid;
-    await deleteAllDocs(collection(db, "users", uid, "entries"));
-    await deleteAllDocs(collection(db, "users", uid, "workoutLogs"));
-    await deleteAllDocs(collection(db, "users", uid, "coachNotes"));
-    await deleteDoc(doc(db, "users", uid, "meta", "goals"));
-    await deleteDoc(doc(db, "users", uid, "profile", "me"));
-    await deleteDoc(doc(db, "users", uid, "split", "current"));
+    for (const name of ["entries", "workoutLogs", "coachNotes", "calendarEvents", "calendarFeeds", "dayNotes", "foods", "coachRequests", "meta", "profile", "split"]) {
+      await deleteAllDocs(collection(db, "users", uid, name));
+    }
 
     await deleteUser(auth.currentUser);
     // onAuthStateChanged fires with null from here, which returns to the
@@ -2820,15 +2688,6 @@ function logForDate(dateKey) {
   return workoutLogs.find((w) => w.dateKey === dateKey) || null;
 }
 
-// All past sets logged for one exercise, oldest to newest, excluding the
-// date currently being edited (so "today" never informs its own target).
-function historyForExercise(exerciseId, excludeDateKey) {
-  return workoutLogs
-    .filter((w) => w.dateKey !== excludeDateKey && w.dateKey < excludeDateKey)
-    .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
-    .flatMap((w) => w.entries.filter((e) => e.exerciseId === exerciseId).map((e) => ({ sets: e.sets })));
-}
-
 // Which split day (if any) this date's weekday is scheduled for.
 function scheduledDayTypeFor(dateKey) {
   const preferredDays = goals.preferredDays;
@@ -2857,8 +2716,7 @@ async function swapScheduledDayByType(dayType) {
   const todayIdx = preferredDays.indexOf(todayWeekday);
   const otherIdx = split.days.findIndex((d, i) => d.dayType === dayType && i !== todayIdx);
   if (otherIdx === -1) {
-    gymDraft = buildGymDraft(selectedDateKey, dayType);
-    renderGymDayPanel();
+    gymDay.useDayType(selectedDateKey, dayType);
     return;
   }
   const otherWeekday = preferredDays[otherIdx];
@@ -2869,68 +2727,22 @@ async function swapScheduledDayByType(dayType) {
   }
   await setDoc(doc(db, "users", currentUid, "meta", "goals"), { preferredDays }, { merge: true });
   await rebuildSplit(preferredDays.length, equipmentForScheduledDays(preferredDays, goals.equipment, goals.equipmentByDay));
-  gymDraft = null;
-  renderGymDayPanel();
+  gymDay.reset();
+  gymDay.render();
 }
 
-let gymDraft = null; // { dateKey, dayType, picks: [exerciseId...], sets: [[{w,r}...]...], extra: [{exerciseId, sets}] }
-
-// Which slot/extra <details> cards are manually expanded — tracked outside
-// gymDraft because renderGymDayPanel() replaces the panel's innerHTML on
-// almost every interaction, which would otherwise silently re-collapse an
-// open card. Reset whenever the draft itself is rebuilt for a new day.
-let expandedGymSlots = new Set();
-let expandedGymExtras = new Set();
-function resetGymExpandState() {
-  expandedGymSlots = new Set();
-  expandedGymExtras = new Set();
+// An exercise from the catalog, or one this account made up.
+function exerciseFor(id) {
+  return exerciseById.get(id) || (exercisePrefs.custom || []).find((e) => e.id === id) || null;
 }
 
-// A one-line "still to log / logged" summary for a collapsed slot card, so
-// the whole day's plan can be scanned without opening every exercise.
-function gymSlotSummaryLine(ex, sets) {
-  const unitWord = ex.unit === "sec" ? "sec" : "reps";
-  const done = sets.length && sets.every((s) => s.r !== "" && s.r != null);
-  const range = `${sets.length} x ${ex.lo}-${ex.hi} ${unitWord}`;
-  return done ? `${range} — logged` : range;
-}
-
-// Template-slot entries are matched by slotLabel (not array position) so a
-// day that skipped a slot, or has extras mixed in, doesn't misalign.
-function buildGymDraft(dateKey, dayType) {
-  const slots = slotsForDayType(dayType, dateKey);
-  const existing = logForDate(dateKey);
-  const existingBySlotLabel = new Map((existing?.entries || []).filter((e) => !e.extra).map((e) => [e.slotLabel, e]));
-
-  const picks = slots.map((slot) => existingBySlotLabel.get(slot.label)?.exerciseId ?? slot.defaultId);
-  const sets = slots.map((slot, i) => {
-    const exId = picks[i];
-    const existingSets = existingBySlotLabel.get(slot.label)?.sets;
-    if (existingSets && existingSets.length) {
-      return existingSets.map((s) => ({ w: String(s.w ?? ""), r: String(s.r ?? "") }));
-    }
-    const exMeta = exerciseById.get(exId);
-    const tgt = exMeta ? targetForUser(historyForExercise(exId, dateKey), exMeta) : null;
-    const n = exMeta?.sets || 3;
-    return Array.from({ length: n }, () => ({ w: tgt?.weight != null ? String(tgt.weight) : "", r: "" }));
-  });
-
-  const extra = (existing?.entries || [])
-    .filter((e) => e.extra)
-    .map((e) => ({
-      exerciseId: e.exerciseId,
-      sets: (e.sets || []).map((s) => ({ w: String(s.w ?? ""), r: String(s.r ?? "") }))
-    }));
-
-  return { dateKey, dayType, picks, sets, extra, notes: existing?.notes || "" };
-}
-
-// No licensed exercise-video source in the catalog (wger has stills only) —
-// this links out to a YouTube search for the exercise name instead of
-// embedding or hosting any video ourselves.
-function youtubeSearchLinkHtml(exerciseName) {
-  const q = encodeURIComponent(`${exerciseName} exercise form`);
-  return `<a class="link-btn" href="https://www.youtube.com/results?search_query=${q}" target="_blank" rel="noopener">Watch form video &#8599;</a>`;
+function mergeDeep(base, patch) {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    const nested = value && typeof value === "object" && !Array.isArray(value);
+    out[key] = nested ? mergeDeep(base?.[key] || {}, value) : value;
+  }
+  return out;
 }
 
 // Per-device, per-day checklist state (same "not synced, just reflects what
@@ -3008,55 +2820,6 @@ function wireChecklists(container) {
   });
 }
 
-// Exercise cues come straight from wger's own description text (no length
-// cap at the data layer anymore — a 300-char cap used to cut some off
-// mid-sentence, even mid-word). Long ones clamp to a few lines with a
-// "Show more" toggle instead, so a long cue doesn't dominate the card.
-const CUE_CLAMP_THRESHOLD = 220;
-function gymCueHtml(cue) {
-  if (!cue || cue.length <= CUE_CLAMP_THRESHOLD) {
-    return `<p class="gym-cue">${cue || ""}</p>`;
-  }
-  return `
-    <p class="gym-cue clamped" data-cue>${cue}</p>
-    <button type="button" class="link-btn small" data-cue-toggle>Show more</button>`;
-}
-
-function exerciseSlotCardHtml(ex, tgt, sets, rowAttrs) {
-  const isHold = ex.unit === "sec";
-  const rows = sets
-    .map((row, j) => `
-      <span class="n">${j + 1}</span>
-      <input type="number" inputmode="decimal" step="any" min="0" placeholder="lb" value="${row.w}" ${rowAttrs(j, "w")} />
-      <input type="number" inputmode="numeric" min="0" placeholder="${tgt.aim?.[j] ?? `${ex.lo}-${ex.hi}`}" value="${row.r}" ${rowAttrs(j, "r")} />
-    `)
-    .join("");
-  return `
-    ${ex.image ? `<img src="${ex.image}" alt="${ex.name} form example" loading="lazy" />` : ""}
-    ${youtubeSearchLinkHtml(ex.name)}
-    ${gymCueHtml(ex.cue)}
-    <div class="target-line ${tgt.status}">${tgt.note}</div>
-    <div class="sets-grid">
-      <span class="hd">Set</span><span class="hd">Weight (lb${ex.inc === 0 ? ", optional" : ""})</span><span class="hd">${isHold ? "Hold (sec)" : "Reps"}</span>
-      ${rows}
-    </div>
-    ${tgt.rest ? `<p class="subtle small gym-rest">Rest ${tgt.rest} between sets</p>` : ""}`;
-}
-
-// A click handler shared by every rendered gym-cue "Show more" toggle —
-// pure DOM mutation, no re-render, so it can't interfere with (or be wiped
-// out by) the slot-level expand/collapse state below.
-function wireCueToggles(container) {
-  container.querySelectorAll("[data-cue-toggle]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const cue = btn.previousElementSibling;
-      const expanded = !cue.classList.contains("clamped");
-      cue.classList.toggle("clamped", expanded);
-      btn.textContent = expanded ? "Show more" : "Show less";
-    });
-  });
-}
-
 function renderGymSplitSummary() {
   const el = document.getElementById("gym-split-summary");
   if (!split) {
@@ -3069,12 +2832,16 @@ function renderGymSplitSummary() {
 function gymJumpToDate(newDateKey) {
   selectedDateKey = newDateKey;
   dashboardEditingCard = null; // don't carry an open edit form from one day over to another
+  watchSelectedDay();
   syncLogDatePickers();
-  renderGymDayPanel();
+  renderDayNote();
+  gymDay.render();
+  renderGymCardioEntries();
   renderDashCalendar();
   renderDashDayPanel();
   renderTodayEntries();
-  renderFoodEntries();
+  foodView.renderEntries();
+  renderVitaminChips();
   renderDashboard();
 }
 
@@ -3083,317 +2850,54 @@ function gymJumpDay(delta) {
   gymJumpToDate(todayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta)));
 }
 
-function renderGymDayPanel() {
-  const el = document.getElementById("gym-day-panel");
-  if (catalogError) {
-    el.innerHTML = `<p class="error">Couldn't load the exercise catalog. <button type="button" class="link-btn" id="retry-catalog">Retry</button></p>`;
-    document.getElementById("retry-catalog").addEventListener("click", () => location.reload());
-    return;
-  }
-  if (!exerciseCatalog.length) {
-    el.innerHTML = `<p class="subtle">Loading exercise catalog...</p>`;
-    return;
-  }
-  if (!split) {
-    el.innerHTML = "";
-    return;
-  }
-  if (!selectedDateKey) selectedDateKey = todayKey();
+// The day panel itself (drop-down per body part, swaps, effort, notes) is
+// gym-day.js; this is everything it needs from here.
+const gymDay = createGymDay({
+  uid: () => currentUid,
+  goals: () => goals,
+  split: () => split,
+  ready: () => workoutLogsReady,
+  catalog: () => exerciseCatalog,
+  catalogError: () => catalogError,
+  exerciseById: () => exerciseById,
+  exercisePrefs: () => exercisePrefs,
+  workoutLogs: () => workoutLogs,
+  selectedDateKey: () => selectedDateKey || todayKey(),
+  todayKey,
+  dateFromKey,
+  logForDate,
+  slotsForDayType,
+  scheduledDayTypeFor,
+  dayTypes: distinctDayTypes,
+  equipmentFor: (dateKey) => goals.equipmentByDay?.[weekdayOf(dateKey)] || goals.equipment || null,
+  checklistHtml,
+  wireChecklists,
+  jumpDay: gymJumpDay,
+  jumpTo: gymJumpToDate,
+  switchView,
+  moveTrainingDayHere: swapScheduledDayByType,
+  askCoach: (text) => coachDesk.startQuestion(text),
+  openDayNote() {
+    switchView("log");
+    document.getElementById("day-note").focus();
+  },
+  // Applied here first so the panel can redraw right away, even offline.
+  savePrefs(patch) {
+    exercisePrefs = mergeDeep(exercisePrefs, patch);
+    setDoc(doc(db, "users", currentUid, "meta", "exercisePrefs"), patch, { merge: true })
+      .catch((err) => console.error("Could not save exercise settings", err));
+  },
+  // merge: notes from before day notes existed live on this doc too.
+  saveWorkout: (dateKey, { dayType, entries: logged }) =>
+    setDoc(doc(db, "users", currentUid, "workoutLogs", dateKey), { dateKey, dayType, entries: logged, updatedAt: Timestamp.now() }, { merge: true })
+});
 
-  const scheduled = scheduledDayTypeFor(selectedDateKey);
-  const existing = logForDate(selectedDateKey);
-  const dayType = existing?.dayType || scheduled?.dayType;
-  const dateLabel = dateFromKey(selectedDateKey).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
-
-  if (!dayType) {
-    el.innerHTML = `
-      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:4px;">
-        <div class="row" style="align-items:center;gap:8px;">
-          <button type="button" class="btn small" id="gym-day-prev">&lsaquo;</button>
-          <h2 style="margin:0;">${dateLabel}</h2>
-          <button type="button" class="btn small" id="gym-day-next">&rsaquo;</button>
-        </div>
-      </div>
-      <p class="subtle small">${selectedDateKey === todayKey() ? "" : `<button type="button" class="link-btn" id="gym-day-today">Jump to today</button> — `}Pick any date on the <button type="button" class="link-btn" data-switch-view="calendar">Calendar</button> to come straight here.</p>
-      <div class="panel">
-        <p class="subtle">Rest day — nothing scheduled. Move a training day here?</p>
-        <select id="gym-restday-type">
-          <option value="" disabled selected>Pick a workout type</option>
-          ${distinctDayTypes().map((t) => `<option value="${t}">${t}</option>`).join("")}
-        </select>
-      </div>`;
-    document.getElementById("gym-day-prev").addEventListener("click", () => gymJumpDay(-1));
-    document.getElementById("gym-day-next").addEventListener("click", () => gymJumpDay(1));
-    document.getElementById("gym-day-today")?.addEventListener("click", () => gymJumpToDate(todayKey()));
-    el.querySelector('[data-switch-view="calendar"]')?.addEventListener("click", () => switchView("calendar"));
-    document.getElementById("gym-restday-type").addEventListener("change", (e) => {
-      swapScheduledDayByType(e.target.value);
-    });
-    return;
-  }
-
-  if (!gymDraft || gymDraft.dateKey !== selectedDateKey || gymDraft.dayType !== dayType) {
-    gymDraft = buildGymDraft(selectedDateKey, dayType);
-    resetGymExpandState();
-  }
-
-  const typeOptions = distinctDayTypes().map((t) => `<option value="${t}" ${t === dayType ? "selected" : ""}>${t}</option>`).join("");
-
-  const slots = slotsForDayType(dayType, selectedDateKey);
-  const slotsHtml = slots
-    .map((slot, i) => {
-      const exId = gymDraft.picks[i];
-      const ex = exerciseById.get(exId);
-      if (!ex) return "";
-      const tgt = targetForUser(historyForExercise(exId, selectedDateKey), ex);
-      const options = slot.options
-        .map((id) => `<option value="${id}" ${id === exId ? "selected" : ""}>${exerciseById.get(id)?.name || id}</option>`)
-        .join("");
-
-      const muscleLabel = slot.muscleLabel || MUSCLE_LABEL_BY_SLOT[slot.label] || "";
-      return `
-        <details class="gym-slot" data-slot-details="${i}"${expandedGymSlots.has(i) ? " open" : ""}>
-          <summary class="gym-slot-summary">
-            <div>
-              <strong>${muscleLabel || slot.label}</strong>
-              <span class="subtle small">${ex.name} &middot; ${gymSlotSummaryLine(ex, gymDraft.sets[i])}</span>
-            </div>
-            <span class="tab-icon gym-slot-chevron" aria-hidden="true">${icon("chevron-right", { size: 16 })}</span>
-          </summary>
-          <div class="gym-slot-body">
-            <select data-slot-select="${i}">${options}</select>
-            ${exerciseSlotCardHtml(ex, tgt, gymDraft.sets[i], (j, field) => `data-slot="${i}" data-set="${j}" data-field="${field}"`)}
-            <button type="button" class="btn ghost small" data-add-set="${i}">+ set</button>
-          </div>
-        </details>`;
-    })
-    .join("");
-
-  const extraHtml = gymDraft.extra
-    .map((item, i) => {
-      const ex = exerciseById.get(item.exerciseId);
-      if (!ex) return "";
-      const tgt = targetForUser(historyForExercise(item.exerciseId, selectedDateKey), ex);
-      return `
-        <details class="gym-slot" data-extra-details="${i}"${expandedGymExtras.has(i) ? " open" : ""}>
-          <summary class="gym-slot-summary">
-            <div>
-              <strong>${ex.name}</strong>
-              <span class="subtle small">${gymSlotSummaryLine(ex, item.sets)}</span>
-            </div>
-            <span class="row" style="gap:6px;align-items:center;">
-              <button type="button" class="remove-btn" data-remove-extra="${i}" title="Remove">&times;</button>
-              <span class="tab-icon gym-slot-chevron" aria-hidden="true">${icon("chevron-right", { size: 16 })}</span>
-            </span>
-          </summary>
-          <div class="gym-slot-body">
-            ${exerciseSlotCardHtml(ex, tgt, item.sets, (j, field) => `data-extra="${i}" data-set="${j}" data-field="${field}"`)}
-            <button type="button" class="btn ghost small" data-add-extra-set="${i}">+ set</button>
-          </div>
-        </details>`;
-    })
-    .join("");
-
-  el.innerHTML = `
-    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:4px;flex-wrap:wrap;gap:8px;">
-      <div class="row" style="align-items:center;gap:8px;flex:1 1 auto;min-width:0;">
-        <button type="button" class="btn small" id="gym-day-prev">&lsaquo;</button>
-        <h2 style="margin:0;white-space:nowrap;">${dateLabel}</h2>
-        <button type="button" class="btn small" id="gym-day-next">&rsaquo;</button>
-      </div>
-      <select id="gym-daytype-select" style="flex:1 1 auto;min-width:140px;">${typeOptions}</select>
-    </div>
-    <p class="subtle small" style="margin-top:0;">${selectedDateKey === todayKey() ? "" : `<button type="button" class="link-btn" id="gym-day-today">Jump to today</button> — `}Pick any date on the <button type="button" class="link-btn" data-switch-view="calendar">Calendar</button> to come straight here.</p>
-    ${checklistHtml(WARMUPS_BY_DAYTYPE[dayType], "Warm-up", `warmup-${dayType}`, selectedDateKey)}
-    ${slotsHtml}
-    ${checklistHtml(COOLDOWNS_BY_DAYTYPE[dayType], "Cool-down", `cooldown-${dayType}`, selectedDateKey)}
-
-    <div class="panel" style="padding:0;background:transparent;border:none;margin:0;">
-      <h3>Add any other exercise</h3>
-      <p class="subtle small">Not limited to today's suggestions — search the full catalog (${exerciseCatalog.length} exercises) and log anything.</p>
-      <input type="text" id="gym-exercise-search" placeholder="Search exercises (e.g. lat pulldown, hip thrust)..." autocomplete="off" />
-      <div id="gym-exercise-search-results"></div>
-    </div>
-    ${extraHtml}
-
-    <label class="small">Notes for today's session (how it felt, anything off — the coach reads these)
-      <textarea id="gym-day-notes" rows="2" placeholder="Optional">${gymDraft.notes || ""}</textarea>
-    </label>
-    <button type="button" class="btn primary" id="gym-save-day">Save day</button>
-    <p id="gym-saved" class="subtle small" hidden>Saved.</p>
-  `;
-
-  document.getElementById("gym-daytype-select").addEventListener("change", (e) => {
-    if (scheduled?.dayType) {
-      swapScheduledDayByType(e.target.value);
-    } else {
-      // Not a scheduled day (e.g. picking a type after already logging one
-      // today) — no other weekday to swap with, so just show it.
-      gymDraft = buildGymDraft(selectedDateKey, e.target.value);
-      resetGymExpandState();
-      renderGymDayPanel();
-    }
-  });
-
-  document.getElementById("gym-day-prev").addEventListener("click", () => gymJumpDay(-1));
-  document.getElementById("gym-day-next").addEventListener("click", () => gymJumpDay(1));
-  document.getElementById("gym-day-today")?.addEventListener("click", () => gymJumpToDate(todayKey()));
-  el.querySelector('[data-switch-view="calendar"]')?.addEventListener("click", () => switchView("calendar"));
-  wireChecklists(el);
-  // Keep gymDraft.notes current as you type, same as every set's weight/rep
-  // input already does — otherwise any other interaction that re-renders
-  // this panel (adding a set, swapping an exercise, switching tabs away and
-  // back) redraws the textarea from stale state and silently discards
-  // whatever was typed but never explicitly saved yet.
-  document.getElementById("gym-day-notes")?.addEventListener("input", (e) => {
-    gymDraft.notes = e.target.value;
-  });
-
-  el.querySelectorAll("[data-slot-select]").forEach((sel) => {
-    sel.addEventListener("change", (e) => {
-      const i = Number(e.target.dataset.slotSelect);
-      gymDraft.picks[i] = Number(e.target.value);
-      const ex = exerciseById.get(gymDraft.picks[i]);
-      const tgt = targetForUser(historyForExercise(gymDraft.picks[i], selectedDateKey), ex);
-      gymDraft.sets[i] = Array.from({ length: ex.sets }, () => ({ w: tgt.weight != null ? String(tgt.weight) : "", r: "" }));
-      renderGymDayPanel();
-    });
-  });
-
-  el.querySelectorAll("[data-add-set]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      const i = Number(e.target.dataset.addSet);
-      gymDraft.sets[i].push({ w: "", r: "" });
-      renderGymDayPanel();
-    });
-  });
-
-  el.querySelectorAll("[data-slot][data-set][data-field]").forEach((input) => {
-    input.addEventListener("input", (e) => {
-      const { slot: i, set: j, field } = e.target.dataset;
-      gymDraft.sets[i][j][field] = e.target.value;
-    });
-  });
-
-  // Extra (free-form) exercises: search the full catalog and log anything,
-  // not just today's suggested slots.
-  const searchInput = document.getElementById("gym-exercise-search");
-  const searchResultsEl = document.getElementById("gym-exercise-search-results");
-  searchInput.addEventListener("input", () => {
-    const q = searchInput.value.trim().toLowerCase();
-    if (q.length < 2) { searchResultsEl.innerHTML = ""; return; }
-    const matches = searchExercises(q, exerciseCatalog, 10);
-    searchResultsEl.innerHTML = matches.length
-      ? `<ul class="entry-list">${matches.map((ex) => `<li class="entry-row"><span>${ex.name} <span class="subtle small">(${ex.category})</span></span><button type="button" class="btn small" data-add-exercise="${ex.id}">Add</button></li>`).join("")}</ul>`
-      : `<p class="subtle small">No matches.</p>`;
-
-    searchResultsEl.querySelectorAll("[data-add-exercise]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const exId = Number(btn.dataset.addExercise);
-        const ex = exerciseById.get(exId);
-        const tgt = targetForUser(historyForExercise(exId, selectedDateKey), ex);
-        gymDraft.extra.push({
-          exerciseId: exId,
-          sets: Array.from({ length: ex.sets }, () => ({ w: tgt.weight != null ? String(tgt.weight) : "", r: "" }))
-        });
-        searchInput.value = "";
-        renderGymDayPanel();
-      });
-    });
-  });
-
-  el.querySelectorAll("[data-remove-extra]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.preventDefault(); // sits inside a <summary> — don't also toggle it open/closed
-      e.stopPropagation();
-      gymDraft.extra.splice(Number(btn.dataset.removeExtra), 1);
-      renderGymDayPanel();
-    });
-  });
-
-  el.querySelectorAll("[data-slot-details]").forEach((details) => {
-    details.addEventListener("toggle", () => {
-      const i = Number(details.dataset.slotDetails);
-      if (details.open) expandedGymSlots.add(i);
-      else expandedGymSlots.delete(i);
-    });
-  });
-
-  el.querySelectorAll("[data-extra-details]").forEach((details) => {
-    details.addEventListener("toggle", () => {
-      const i = Number(details.dataset.extraDetails);
-      if (details.open) expandedGymExtras.add(i);
-      else expandedGymExtras.delete(i);
-    });
-  });
-
-  wireCueToggles(el);
-
-  el.querySelectorAll("[data-add-extra-set]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const i = Number(btn.dataset.addExtraSet);
-      gymDraft.extra[i].sets.push({ w: "", r: "" });
-      renderGymDayPanel();
-    });
-  });
-
-  el.querySelectorAll("[data-extra][data-set][data-field]").forEach((input) => {
-    input.addEventListener("input", (e) => {
-      const { extra: i, set: j, field } = e.target.dataset;
-      gymDraft.extra[i].sets[j][field] = e.target.value;
-    });
-  });
-
-  document.getElementById("gym-save-day").addEventListener("click", saveGymDay);
-}
-
-async function saveGymDay() {
-  if (!currentUid || !gymDraft) return;
-  const slots = slotsForDayType(gymDraft.dayType, gymDraft.dateKey);
-  const slotEntries = slots
-    .map((slot, i) => {
-      const exId = gymDraft.picks[i];
-      const ex = exerciseById.get(exId);
-      const sets = gymDraft.sets[i]
-        .map((s) => ({ w: Number(s.w) || 0, r: Number(s.r) || 0 }))
-        .filter((s) => s.r > 0);
-      return sets.length ? { slotLabel: slot.label, exerciseId: exId, exerciseName: ex?.name || "", sets } : null;
-    })
-    .filter(Boolean);
-
-  const extraEntries = gymDraft.extra
-    .map((item) => {
-      const ex = exerciseById.get(item.exerciseId);
-      const sets = item.sets
-        .map((s) => ({ w: Number(s.w) || 0, r: Number(s.r) || 0 }))
-        .filter((s) => s.r > 0);
-      return sets.length ? { extra: true, exerciseId: item.exerciseId, exerciseName: ex?.name || "", sets } : null;
-    })
-    .filter(Boolean);
-
-  const entries = [...slotEntries, ...extraEntries];
-
-  if (!entries.length) {
-    alert("Log at least one set before saving.");
-    return;
-  }
-
-  const notes = document.getElementById("gym-day-notes")?.value.trim() || null;
-
-  await setDoc(doc(db, "users", currentUid, "workoutLogs", gymDraft.dateKey), {
-    dateKey: gymDraft.dateKey,
-    dayType: gymDraft.dayType,
-    entries,
-    notes,
-    updatedAt: Timestamp.now()
-  });
-
-  const saved = document.getElementById("gym-saved");
-  if (saved) {
-    saved.hidden = false;
-    setTimeout(() => (saved.hidden = true), 2000);
-  }
-}
+document.querySelector('#form-cardio [name="cardioType"]').addEventListener("change", (e) => {
+  const pack = document.getElementById("cardio-pack");
+  pack.hidden = e.target.value !== "Rucking";
+  if (pack.hidden) pack.value = "";
+});
+document.getElementById("form-cardio").addEventListener("reset", () => { document.getElementById("cardio-pack").hidden = true; });
 
 // Tagging a calendar event "Cardio" (see EVENT_CATEGORIES) makes the Gym
 // tab aware of it — this is the "add a run to the calendar, see it reflected
@@ -3420,7 +2924,7 @@ function renderGymCardioEntries() {
     const upcoming = upcomingCardioEvents();
     upcomingEl.innerHTML = upcoming.length
       ? `<p class="subtle small">Coming up: ${upcoming
-          .map((e) => `${e.title} (${e.dateKey === todayKey() ? "today" : dateFromKey(e.dateKey).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })})`)
+          .map((e) => `${esc(e.title)} (${e.dateKey === todayKey() ? "today" : dateFromKey(e.dateKey).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })})`)
           .join(", ")}</p>`
       : "";
   }
@@ -3448,7 +2952,7 @@ function renderGym() {
   renderGymSplitSummary();
   renderWeeklyVolume();
   renderGymCardioEntries();
-  renderGymDayPanel();
+  gymDay.render();
 }
 
 // Reverse of gym.js's MUSCLE_GROUPS (key -> Latin names) so a logged
@@ -3489,7 +2993,7 @@ function weeklySetsByMuscle() {
   for (const log of workoutLogs) {
     if (!week.has(log.dateKey)) continue;
     for (const entry of log.entries) {
-      const ex = exerciseById.get(entry.exerciseId);
+      const ex = exerciseFor(entry.exerciseId);
       const setCount = (entry.sets || []).length;
       if (!ex || !setCount) continue;
       const groups = new Set(ex.muscles.map((m) => MUSCLE_NAME_TO_GROUP.get(m)).filter(Boolean));
@@ -3533,22 +3037,39 @@ function renderWeeklyVolume() {
 // ---------------------------------------------------------------------
 // Coach view
 // ---------------------------------------------------------------------
+// The week's averages, computed by the script in plain code (not by the model).
+function weekNumbersHtml(n) {
+  const cells = [
+    ["Calories", n.calories, goals.calorieGoal, ""], ["Protein", n.protein, goals.proteinGoal, "g"],
+    ["Steps", n.steps, goals.stepsGoal, ""], ["Sleep", n.sleepHours, goals.sleepGoal || 8, "h"]
+  ].filter(([, v]) => v);
+  if (!cells.length) return "";
+  return `<ul class="week-numbers">${cells.map(([label, v, goal, unit]) => `<li><span class="subtle small">${label}</span><strong>${Number(v.average).toLocaleString()}${unit}</strong><span class="subtle small">${goal ? `of ${Number(goal).toLocaleString()}${unit}, ` : ""}${v.days} day${v.days === 1 ? "" : "s"}</span></li>`).join("")}</ul>`;
+}
+
 function coachNoteHtml(note, showDelete) {
-  const list = (items) => (items && items.length ? `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>` : "");
-  const change = note.calorieGoalChange;
+  const list = (items) => (items && items.length ? `<ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : "");
+  const change = Number(note.calorieGoalChange) || 0;
+  const section = (title, text) => (text ? `<h4>${title}</h4><p>${esc(text)}</p>` : "");
   const progressionTableHtml = note.progressionTable?.length
     ? `<h4>Next session targets</h4>
        <table class="progression-table">
          <tr><th>Exercise</th><th>This week</th><th>Next time</th></tr>
-         ${note.progressionTable.map((p) => `<tr><td>${p.exercise}</td><td>${p.thisWeek}</td><td>${p.nextTime}</td></tr>`).join("")}
+         ${note.progressionTable.map((p) => `<tr><td>${esc(p.exercise)}</td><td>${esc(p.thisWeek)}</td><td>${esc(p.nextTime)}</td></tr>`).join("")}
        </table>`
     : "";
   return `
-    <p>${note.summary || ""}</p>
+    <p>${esc(note.summary)}</p>
+    ${note.numbers ? weekNumbersHtml(note.numbers) : ""}
+    ${note.answers?.length ? `<h4>You asked</h4>${note.answers.map((a) => `<p><strong>${esc(a.question)}</strong><br />${esc(a.answer)}</p>`).join("")}` : ""}
+    ${section("Training", note.training)}
+    ${section("Food", note.nutrition)}
+    ${section("Recovery", note.recovery)}
     ${note.wins?.length ? `<h4>Wins</h4>${list(note.wins)}` : ""}
     ${note.concerns?.length ? `<h4>Worth watching</h4>${list(note.concerns)}` : ""}
     ${note.flags?.length ? `<h4>Flagged</h4>${list(note.flags)}` : ""}
     ${note.suggestions?.length ? `<h4>Try this week</h4>${list(note.suggestions)}` : ""}
+    ${note.nextWeek?.length ? `<h4>Plan for next week</h4>${list(note.nextWeek)}` : ""}
     ${progressionTableHtml}
     ${note.exerciseNotes?.length ? `<h4>Exercise notes</h4>${list(note.exerciseNotes)}` : ""}
     ${change ? `
@@ -3604,3 +3125,86 @@ function renderCoachNotes() {
   });
   renderCoachPreview();
 }
+
+// ---------------------------------------------------------------------
+// Food tab and Coach desk — each in its own file; this is what they get to use
+// ---------------------------------------------------------------------
+let toastTimer = null;
+function toast(text) {
+  const el = document.getElementById("toast");
+  el.textContent = text;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2500);
+}
+
+const DAILY_REQUESTS = 5; // the script enforces the same limit; this just says so sooner
+// Resolves to a message to show, or "" once it's queued.
+async function sendCoachRequest(fields) {
+  if (!currentUid) return "Sign in first.";
+  const since = Date.now() - 86400000;
+  if (coachRequests.filter((r) => (r.createdAt?.toMillis?.() || 0) > since).length >= DAILY_REQUESTS) {
+    return `That's ${DAILY_REQUESTS} for today. Your coach can take more tomorrow.`;
+  }
+  try {
+    await addDoc(collection(db, "users", currentUid, "coachRequests"), {
+      ...fields, dateKey: selectedDateKey || todayKey(), status: "pending", createdAt: Timestamp.now()
+    });
+    return "";
+  } catch (err) {
+    console.error("Could not send to the coach", err);
+    return "Couldn't send. Check your connection and try again.";
+  }
+}
+const userDoc = (...path) => doc(db, "users", currentUid, ...path);
+const logError = (what) => (err) => console.error(`Could not ${what}`, err);
+
+const foodView = createFoodView({
+  uid: () => currentUid,
+  goals: () => goals,
+  entries: () => entries,
+  entriesForDay: entriesForSelectedDate,
+  isToday: () => (selectedDateKey || todayKey()) === todayKey(),
+  dateLabel: selectedDateLabel,
+  todayKey,
+  foodCatalog: () => foodCatalog,
+  savedMeals: () => savedMeals,
+  diet: () => diet,
+  dietReady: () => dietReady,
+  requests: () => coachRequests,
+  logFood: (food, dateKey) => addEntry("food", food, dateKey).catch(logError("log that food")),
+  removeEntry,
+  saveDiet(meals) {
+    diet = { meals };
+    setDoc(userDoc("meta", "diet"), { meals, updatedAt: Timestamp.now() }).catch(logError("save the diet"));
+  },
+  saveFood(id, food) {
+    const ref = id ? userDoc("foods", id) : doc(collection(db, "users", currentUid, "foods"));
+    setDoc(ref, { ...food, updatedAt: Timestamp.now() }, { merge: true }).catch(logError("save that food"));
+  },
+  deleteFood: (id) => deleteDoc(userDoc("foods", id)).catch(logError("delete that food")),
+  sendRequest: sendCoachRequest,
+  dismissRequest: (id) => setDoc(userDoc("coachRequests", id), { dismissed: true }, { merge: true }).catch(logError("clear that estimate")),
+  deleteRequest: (id) => deleteDoc(userDoc("coachRequests", id)).catch(logError("delete that")),
+  toast
+});
+
+const coachDesk = createCoachDesk({
+  ready: () => !!currentUid && workoutLogsReady && exerciseCatalog.length > 0,
+  requests: () => coachRequests,
+  switchView,
+  sendRequest: sendCoachRequest,
+  deleteRequest: (id) => deleteDoc(userDoc("coachRequests", id)).catch(logError("delete that")),
+  checkInData: () => ({
+    entries,
+    workoutLogs,
+    goals,
+    savedMeals,
+    exerciseFor,
+    customFor: (id) => exercisePrefs.byId?.[String(id)],
+    catalog: exerciseCatalog,
+    hiddenIds: new Set(Object.entries(exercisePrefs.byId || {}).filter(([, x]) => x.hidden).map(([id]) => id)),
+    todayKey: todayKey(),
+    plannedWeekdays: goals.preferredDays || []
+  })
+});

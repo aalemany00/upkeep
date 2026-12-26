@@ -28,7 +28,7 @@ function musclesFor(...groups) {
 // user's stored split predates the current logic — otherwise a fix here
 // would only apply to the next person who re-onboards or changes
 // availability, not to anyone with an existing split already in Firestore.
-export const SPLIT_ALGO_VERSION = 5;
+export const SPLIT_ALGO_VERSION = 6;
 
 // Equipment a user can pick from in Goals (exercises.json's `equipment`
 // field, minus the two "no equipment needed" markers below, which are
@@ -44,7 +44,8 @@ export const EQUIPMENT_OPTIONS = [
   "Pull-up bar",
   "Resistance band",
   "Swiss Ball",
-  "Gym mat"
+  "Gym mat",
+  "Rings / TRX"
 ];
 const NO_EQUIPMENT_NEEDED = new Set(["Bodyweight", "none (bodyweight exercise)"]);
 
@@ -282,9 +283,10 @@ export function searchExercises(query, catalog, limit = 10) {
   if (!words.length) return [];
 
   return catalog
+    .filter((ex) => !ex.hidden)
     .map((ex) => {
       const muscleWords = ex.muscles.map((m) => MUSCLE_SEARCH_SYNONYMS[m] || "").join(" ");
-      const haystack = `${ex.name} ${ex.category} ${ex.equipment.join(" ")} ${muscleWords}`.toLowerCase();
+      const haystack = `${ex.name} ${ex.aka || ""} ${ex.tag || ""} ${ex.category} ${ex.equipment.join(" ")} ${muscleWords}`.toLowerCase();
       const nameLower = ex.name.toLowerCase();
       // Matching the exercise's own name (directly, or via a same-muscle
       // word the name spells differently) is worth more than matching only
@@ -306,7 +308,7 @@ export function searchExercises(query, catalog, limit = 10) {
 
 function candidatesForSlot(catalog, muscles, excludeIds, pattern, availableEquipment) {
   const byMuscle = catalog.filter(
-    (ex) => !excludeIds.has(ex.id) && ex.muscles.some((m) => muscles.includes(m))
+    (ex) => !ex.hidden && !excludeIds.has(ex.id) && ex.muscles.some((m) => muscles.includes(m))
   );
   // Prefer exercises the user can actually do with their equipment. Falls
   // back to the unfiltered muscle match if that would leave nothing (e.g.
@@ -321,9 +323,40 @@ function candidatesForSlot(catalog, muscles, excludeIds, pattern, availableEquip
   // never empty it.
   const preferred = pattern ? equipmentPool.filter((ex) => matchesPattern(pattern, ex.name)) : [];
   const pool = preferred.length ? preferred : equipmentPool;
-  return pool
-    .sort((a, b) => (b.image ? 1 : 0) - (a.image ? 1 : 0) || a.name.localeCompare(b.name))
-    .slice(0, 6);
+  return pool.sort(byStaplesFirst).slice(0, 6);
+}
+
+// Hand-picked staples (`pop`, set by scripts/refresh-catalog.js) before
+// anything else, then exercises with a photo, then alphabetical.
+function byStaplesFirst(a, b) {
+  return (a.pop ?? 99) - (b.pop ?? 99) || (b.image ? 1 : 0) - (a.image ? 1 : 0) || a.name.localeCompare(b.name);
+}
+
+// Which muscles each slot trains, by label — the same label always means the
+// same muscles whichever day type it's on.
+const MUSCLES_BY_SLOT = {};
+for (const slots of Object.values(SLOT_TEMPLATES)) {
+  for (const slot of slots) MUSCLES_BY_SLOT[slot.label] = { muscles: slot.muscles, pattern: slot.pattern };
+}
+export function musclesForSlot(label) {
+  return MUSCLES_BY_SLOT[label]?.muscles || MUSCLE_GROUPS[label] || [];
+}
+
+// Everything you could do for one body part, best fits first — what the
+// Fitness tab's "Swap" and "Add another" lists show. Unlike the split's own
+// six options per slot this is the whole catalog for those muscles, so
+// "none of these work for me" always has somewhere to go.
+export function alternativesFor(label, catalog, { equipment = null, hiddenIds = new Set(), query = "" } = {}) {
+  const muscles = musclesForSlot(label);
+  const pattern = MUSCLES_BY_SLOT[label]?.pattern;
+  const available = equipment && equipment.length ? new Set(equipment) : null;
+  const pool = catalog.filter((ex) => !ex.hidden && !hiddenIds.has(String(ex.id))
+    && ex.muscles.some((m) => muscles.includes(m)) && hasAvailableEquipment(ex, available));
+  if (query.trim()) return searchExercises(query, pool, 40);
+  return pool.sort((a, b) =>
+    (b.custom ? 1 : 0) - (a.custom ? 1 : 0)
+    || (pattern && matchesPattern(pattern, b.name) ? 1 : 0) - (pattern && matchesPattern(pattern, a.name) ? 1 : 0)
+    || byStaplesFirst(a, b));
 }
 
 // Builds a full split from scratch. Deterministic, instant, no AI call —
@@ -418,9 +451,48 @@ function restFor(lo, unit) {
   return "60-90 sec";
 }
 
-export function targetFor(history, exerciseMeta, minIncrementLb = 0) {
+// "110×8, 110×8" or, when each side was logged on its own, "30×L10/R12".
+export function formatSets(entry) {
+  return (entry.sets || []).map((s) => {
+    const reps = entry.perSide && s.left != null ? `L${s.left}/R${s.right}` : s.r || 0;
+    return s.w ? `${s.w}×${reps}` : `${reps}`;
+  }).join(", ") || "no sets logged";
+}
+
+// Effort you can rate each exercise with. It changes the next target, so the
+// question "do I go up or stay and fix my form?" gets answered the same day.
+export const EFFORT_LEVELS = [
+  { id: "easy", label: "Too easy", hint: "4+ reps left" },
+  { id: "good", label: "Good", hint: "2-3 reps left" },
+  { id: "hard", label: "Hard", hint: "0-1 reps left" },
+  { id: "form", label: "Form slipped", hint: "last reps weren't clean" }
+];
+export const EFFORT_LABEL = Object.fromEntries(EFFORT_LEVELS.map((e) => [e.id, e.label]));
+
+// Applies someone's own sets / rep range / weight step to a catalog entry.
+export function withCustomTargets(exerciseMeta, custom) {
+  if (!custom) return exerciseMeta;
+  const out = { ...exerciseMeta };
+  for (const key of ["sets", "lo", "hi", "inc"]) if (custom[key] > 0) out[key] = custom[key];
+  if (out.hi < out.lo) out.hi = out.lo;
+  return out;
+}
+
+// A dumbbell rack isn't evenly spaced (15s, then nothing until 30s), so the
+// next weight has to be one that's actually on it. Above the heaviest one
+// listed you're clearly using something else, and normal steps apply.
+function onDumbbellRack(exerciseMeta, dumbbells, weight) {
+  return dumbbells.length > 0 && exerciseMeta.equipment?.includes("Dumbbell") && weight <= Math.max(...dumbbells);
+}
+
+const BIG_JUMP = 0.34;      // more than a third heavier
+const BIG_JUMP_REPS = 5;    // so earn it with this many reps past the usual top
+
+// options: { minIncrementLb, dumbbells: [5, 10, 15, 30] }. A bare number is
+// still accepted as minIncrementLb.
+export function targetFor(history, exerciseMeta, options = {}) {
+  const { minIncrementLb = 0, dumbbells = [] } = typeof options === "number" ? { minIncrementLb: options } : options;
   const { sets: targetSets, lo, hi, inc: exerciseInc, unit = "reps" } = exerciseMeta;
-  const inc = exerciseInc > 0 ? Math.max(exerciseInc, minIncrementLb || 0) : exerciseInc;
   const unitWord = unit === "sec" ? "sec" : "reps";
   const rest = restFor(lo, unit);
 
@@ -431,15 +503,46 @@ export function targetFor(history, exerciseMeta, minIncrementLb = 0) {
   const last = history[history.length - 1];
   const lastSets = last.sets;
   const topWeight = Math.max(...lastSets.map((s) => s.w || 0));
-  const allAtTop = lastSets.length >= targetSets && lastSets.every((s) => s.r >= hi);
-  const avgReps = lastSets.reduce((a, s) => a + s.r, 0) / lastSets.length;
+  // A movement listed as bodyweight can still be done with weight (calf
+  // raises with a bar). Once there's a weight in the log, it can go up.
+  const inc = exerciseInc > 0 ? Math.max(exerciseInc, minIncrementLb || 0) : topWeight > 0 ? Math.max(5, minIncrementLb || 0) : 0;
+  const rack = onDumbbellRack(exerciseMeta, dumbbells, topWeight);
+  const heavier = rack ? dumbbells.filter((d) => d > topWeight) : [topWeight + inc];
+  const lighter = rack ? dumbbells.filter((d) => d < topWeight) : [Math.max(0, topWeight - Math.max(inc, 2.5))];
+  const next = heavier.length ? Math.min(...heavier) : null;
+  const previous = lighter.length ? Math.max(...lighter) : topWeight;
+  const bigJump = rack && next !== null && topWeight > 0 && (next - topWeight) / topWeight > BIG_JUMP;
 
-  if (allAtTop) {
-    if (topWeight === 0) {
-      return { status: "up", weight: 0, rest, note: `Hit ${hi} ${unitWord} on every set — make it harder (slower tempo${unit === "sec" ? "" : ", added weight if possible"}, or a tougher variation), then rebuild from ${lo}.` };
+  const allAtTop = lastSets.length >= targetSets && lastSets.every((s) => s.r >= hi);
+  const allInRange = lastSets.length >= targetSets && lastSets.every((s) => s.r >= lo);
+  const avgReps = lastSets.reduce((a, s) => a + s.r, 0) / lastSets.length;
+  const lastReps = lastSets.map((s) => s.r).join("/");
+  const at = topWeight > 0 ? `${topWeight} lb` : "this level";
+
+  // Clean reps come before more weight, whatever the rep count says.
+  if (last.effort === "form") {
+    const twice = history.length >= 2 && history[history.length - 2].effort === "form";
+    if (twice && topWeight > 0 && previous < topWeight) {
+      return { status: "down", weight: previous, rest, note: `Form slipped two sessions in a row — drop to ${previous} lb and own every rep there before coming back up.` };
     }
-    const next = topWeight + inc;
-    return { status: "up", weight: next, rest, note: `Hit ${hi} on every set last time — go up to ${next} and aim for ${lo}+ ${unitWord}, pushing that last set close to failure (1-2 reps left, not zero).` };
+    return { status: "hold", weight: topWeight, aim: lastSets.map((s) => Math.min(hi, s.r)), rest, note: `Form slipped last time — stay at ${at} and only count clean reps. Stop the set when the form goes, even if that's fewer than ${lastReps}.` };
+  }
+
+  if (allAtTop || (last.effort === "easy" && allInRange && topWeight > 0 && !bigJump && next !== null)) {
+    if (topWeight === 0) {
+      return { status: "up", weight: 0, rest, note: `Hit ${hi} ${unitWord} on every set — make it harder (slower tempo${unit === "sec" ? "" : ", added weight if possible"}, or a tougher variation), then rebuild from ${lo}. Want to keep going longer instead? Raise the range under "Change targets".` };
+    }
+    if (next === null) {
+      return { status: "hold", weight: topWeight, aim: lastSets.map((s) => s.r + 1), rest, note: `${topWeight} lb is your heaviest dumbbell. Keep adding reps, lower for 3 seconds, or swap to a one-sided or barbell version.` };
+    }
+    if (bigJump && !lastSets.every((s) => s.r >= hi + BIG_JUMP_REPS)) {
+      return { status: "hold", weight: topWeight, aim: lastSets.map((s) => Math.min(hi + BIG_JUMP_REPS, s.r + 1)), rest, note: `Your next dumbbell is ${next} lb, a big jump from ${topWeight}. Build to ${hi + BIG_JUMP_REPS} reps on every set first (last time: ${lastReps}).` };
+    }
+    if (bigJump) {
+      return { status: "up", weight: next, rest, note: `You've earned the ${next}s. Expect a lot fewer reps at first — even 4-5 clean ones is a good start. Finish any set you can't at ${topWeight}.` };
+    }
+    const why = allAtTop ? `Hit ${hi} on every set last time` : "Last time felt too easy";
+    return { status: "up", weight: next, rest, note: `${why} — go up to ${next} and aim for ${lo}+ ${unitWord}, pushing that last set close to failure (1-2 reps left, not zero).` };
   }
 
   if (history.length >= 3) {
@@ -447,15 +550,14 @@ export function targetFor(history, exerciseMeta, minIncrementLb = 0) {
     const weights = last3.map((h) => Math.max(...h.sets.map((s) => s.w || 0)));
     const totalReps = last3.map((h) => h.sets.reduce((a, s) => a + s.r, 0));
     if (weights[0] === weights[1] && weights[1] === weights[2] && totalReps[2] <= totalReps[0]) {
-      return { status: "stall", weight: topWeight, rest, note: `Flat for 3 sessions at ${topWeight} — try a different exercise for this slot, or drop about 10% and rebuild.` };
+      return { status: "stall", weight: topWeight, rest, note: `Flat for 3 sessions at ${at} — swap in a different exercise for this body part, or ${topWeight > 0 ? "drop about 10% and rebuild" : "take a lighter session, then rebuild"}.` };
     }
   }
 
-  if (avgReps < lo - 0.5 && topWeight > 0) {
-    const next = Math.max(0, topWeight - Math.max(inc, 2.5));
-    return { status: "down", weight: next, rest, note: `${unit === "sec" ? "Hold time" : "Reps"} dropped below ${lo} last time — drop to ${next} and rebuild toward ${hi}.` };
+  if (avgReps < lo - 0.5 && topWeight > 0 && previous < topWeight) {
+    return { status: "down", weight: previous, rest, note: `${unit === "sec" ? "Hold time" : "Reps"} dropped below ${lo} last time — drop to ${previous} and rebuild toward ${hi}.` };
   }
 
   const aim = lastSets.map((s) => Math.min(hi, s.r + 1));
-  return { status: "hold", weight: topWeight, aim, rest, note: `Same weight (${topWeight}) — beat last time's ${lastSets.map((s) => s.r).join("/")} with ${aim.join("/")}. If you can keep going past that on the last set, keep going — the target is a floor, not a ceiling.` };
+  return { status: "hold", weight: topWeight, aim, rest, note: `Same ${topWeight > 0 ? `weight (${topWeight})` : "difficulty"} — beat last time's ${lastReps} with ${aim.join("/")}. If you can keep going past that on the last set, keep going — the target is a floor, not a ceiling.` };
 }

@@ -3,8 +3,8 @@
 TCSS 490 Artifact 3. A health tracker — food/calories/protein, a full gym
 program (onboarding-assigned split, double progression, a real exercise
 catalog with form photos, a calendar) — plus water, steps, weight, vitamins,
-and goals, synced between phone and PC with a weekly AI-written coaching
-note.
+and goals, synced between phone and PC, with an AI coach that reviews your
+week and answers questions in between.
 
 ## Run locally
 
@@ -30,18 +30,18 @@ Then open `http://localhost:8000`.
 4. Deploy the security rules in `firestore.rules` (Firebase console →
    Firestore → Rules, or `firebase deploy --only firestore:rules` with the
    Firebase CLI).
-5. (Optional, for the Food tab's calorie/protein auto-estimate) Get a free,
-   no-credit-card API key from the
+5. (Optional, for the Food tab's food search) Get a free, no-credit-card API
+   key from the
    [USDA FoodData Central signup page](https://fdc.nal.usda.gov/api-key-signup/index.html)
    and paste it into `usda-config.js` in place of the placeholder. Without
-   this, manual food entry still works — you just type calories/protein
-   yourself instead of getting a suggested starting point.
+   it you can still type numbers in, scan a nutrition label, or enter a
+   barcode.
 
-## Weekly coach note
+## Coach
 
-See `scripts/README.md` — a separate Node script you run yourself that reads
-your last 7 days of logged data and asks Claude Code (headless, no API key)
-to write a short coaching note back into the app.
+See `scripts/README.md` — separate Node scripts that read logged data and ask
+Claude Code (headless, no API key) for the weekly review and for answers to
+questions and meal photos sent from the app.
 
 ## Deploy
 

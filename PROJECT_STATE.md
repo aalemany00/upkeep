@@ -1129,6 +1129,60 @@ never touched the other.
 
 ---
 
+### 2o. Fitness, Food and coach overhaul (2026-12-26)
+
+**This section replaces older descriptions of the same features** (the
+per-device diet suggestions, "Add anything else", "Add any other exercise",
+the session notes box, and the once-a-week-only coach).
+
+**Files.** `gym-day.js` (Fitness day panel), `food.js` + `food-lookup.js`
+(Food tab, lookups), `coach-desk.js` (Coach tab's live half), `insights.js`
+(all computed figures, shared by the browser and the scripts), `ui.js`
+(`esc`, `debounce`). The first three are factories that take a `ctx` from
+`app.js`, which still owns Firestore and the selected date.
+
+**Dashboard.** "+ Log water" clicks the live water card instead of switching
+tabs. Order: overview, nutrition, water, sleep, weight, workout, habits,
+week, meals, coach notes, vitamins.
+
+**Fitness.** Unsaved sets are kept in localStorage and restored, unless that
+day was saved from another device since (`stamp`). Left/right logging stores
+`{w, r, left, right}` with `r` = the weaker side, so progression follows it.
+"Use the same exercises as ..." copies the last workout of that type. On a
+day that already has a log, changing the workout type no longer drops what
+was logged.
+
+**Progression.** Effort and owned dumbbells feed `targetFor`. A jump of more
+than a third waits until every set is 5 reps past the usual top. Exercises
+listed as bodyweight (`inc: 0`) now go up once they've been logged with
+weight; before, weighted calf raises never progressed. RDL variants share
+one rep range. `SPLIT_ALGO_VERSION` is 6, so default exercises were redone.
+
+**Food.** Label photos are read in the browser. Meal photos are shrunk to
+under 600 KB, stored on the request, and deleted once answered (there's no
+Firebase Storage on the free plan).
+
+**Coach.** See `CLAUDE.md` for the split between model and code.
+`coach-ask.yml` runs twice an hour and checks the queue before installing
+Claude. GitHub often starts scheduled jobs late, so expect hours, not
+minutes. The weekly review uses the user's local day (`COACH_TIMEZONE`,
+Pacific by default), covers 7 full days, and skips a week already reviewed.
+
+**Bugs fixed on the way.**
+- Only the newest 200 entries were loaded, so older days looked empty. The
+  selected day now has its own listener.
+- Accounts that never saved Settings had no equipment stored; moving a
+  training day then rebuilt the split as bodyweight-only.
+- Deleting an account left calendar events, feeds and categories behind.
+- The weekly script used UTC days and missed back-dated entries.
+- Leaving the app open overnight kept logging to the previous day.
+- Selected chips were dark text on dark green in light mode.
+
+**Data added.** `foods/{id}`, `dayNotes/{dateKey}`, `coachRequests/{id}`
+(`kind` question or meal, `status` pending, answered or failed),
+`meta/diet`, `meta/exercisePrefs` (`byId`, `pins`, `custom`), and top-level
+`coachUsage/{dateKey}` (scripts only). None need a rules deploy.
+
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 
 A second AI tool opened its own PR against this repo (not Claude Code) —
@@ -1979,6 +2033,7 @@ flagged), and a request to incorporate general daily stretching since
 | `entries/{id}` | `{type: food\|water\|weight\|activity\|vitamin\|cardio\|sleep\|stretch, ...fields, dateKey, createdAt}` | the general log; gym does NOT live here. `sleep` entries carry `{bedtime, wake, hours}` — `hours` is computed client-side from the two time fields (handles the overnight wrap), not typed directly. `stretch` entries carry `{name}` — one per checked item in the Daily Stretch routine, matched back by name, same pattern as `vitamin` |
 | `workoutLogs/{dateKey}` | `{dateKey, dayType, entries[], notes, updatedAt}` | one doc per logged gym day; entries are slot-based (`slotLabel`) or free-form (`extra:true`); `notes` is one free-text field for the whole session |
 | `coachNotes/{id}` | `{summary, wins[], concerns[], suggestions[], flags[], exerciseNotes[], progressionTable[] ({exercise, thisWeek, nextTime}), calorieGoalChange, weekStart, weekEnd, createdAt}` | written only by `coach-note.js`, via the Admin SDK (bypasses security rules). `progressionTable` is plain-code computed, not part of what the model outputs. User-deletable from the client (Coach tab's "Delete this note") — the only coach-note write path the web app itself has |
+| `dayNotes/{dateKey}`, `foods/{id}`, `coachRequests/{id}`, `meta/diet`, `meta/exercisePrefs` | see 2o | added 2026-12-26. `workoutLogs.notes` is now only read, as a fallback for days with no `dayNotes` doc |
 | `calendarEvents/{id}` | `{title, dateKey, endDateKey, allDay, startTime, endTime, color, category, notes, source: manual\|feed\|holiday, feedId?, holidayCountry?, externalUid?, userEdited?, recurring?, recurrenceGroupId?, createdAt}` | manual + feed-imported + holiday events; `endDateKey >= dateKey` for multi-day spans; `recurrenceGroupId` shared by every occurrence of one recurring-event submission; `category` drives the Gym tab's upcoming-Cardio banner |
 | `calendarFeeds/{id}` | `{label, url, color, lastSyncedAt, lastSyncError, createdAt}` | one doc per imported iCal/webcal feed subscription |
 
@@ -1998,7 +2053,12 @@ pixel-theme.css         # cozy pixel-art visual theme (2j) — overrides style.c
 pixel-theme.js          # reparents the real Dashboard DOM into the pixel layout on mount (2j) — no app.js changes, no duplicated logic
 pixel-assets/           # pixel-art room/sidebar artwork (.webp) used by pixel-theme.css
 PIXEL_REDESIGN.md       # the pixel theme's own implementation notes (written on its source branch, see 2j)
-app.js                  # all client logic: auth, Firestore subscriptions, every view's render + handlers
+app.js                  # auth, Firestore subscriptions, and every view not listed just below
+gym-day.js              # Fitness day panel (2o)
+food.js, food-lookup.js # Food tab; USDA/barcode/label lookups (2o)
+coach-desk.js           # Coach tab: check-in, quick answers, questions (2o)
+insights.js             # computed figures, shared with scripts/ (no DOM/Firebase)
+ui.js                   # esc(), debounce()
 gym.js                  # pure functions: assignSplit, targetFor (no DOM/Firebase)
 nutrition.js            # pure functions: computeDailyGoals, GOAL_LABELS, ACTIVITY_LEVELS (no DOM/Firebase)
 calendar.js             # pure functions: parseICS, occursOnDate, isEventExpired, generateRecurrenceDates (no DOM/Firebase/network)
@@ -2006,7 +2066,7 @@ warmups.js              # static warm-up/cool-down routine data per gym day type
 coach-avatars.js        # pure metadata: the 5 coach characters (name/title/tagline/image paths), no DOM/Firebase
 icons.js                # pure functions: outline-icon set, progress-ring SVG, sidebar illustration (no DOM/Firebase)
 avatars/                # coach sprite images, cropped from Adrian's reference sheet (*-face.png, *-full.png)
-exercises.json           # 932-exercise static catalog (seeded, not hand-written)
+exercises.json           # 968-exercise static catalog, 820 searchable (seeded, then refresh-catalog.js)
 foods.json              # 60-item static diet-suggestion catalog (hand-written)
 firebase-config.js      # real Firebase project config (public-safe, committed)
 usda-config.js          # USDA FoodData Central API key for the diet auto-estimate (placeholder until filled in)
@@ -2014,7 +2074,10 @@ firestore.rules         # security rules (deployed via Firebase console)
 manifest.json, sw.js, icon.svg   # PWA shell
 dev-server.js           # local static server (see Dev environment below)
 scripts/
-  coach-note.js         # the weekly AI coach — run manually, see scripts/README.md
+  coach-note.js         # the weekly AI review, see scripts/README.md
+  coach-ask.js          # answers questions and meal photos sent from the app
+  lib/                  # claude.js (no-tools runner), data.js (loading + facts)
+  refresh-catalog.js    # cleans up and extends exercises.json, safe to re-run
   seed-exercises.js     # one-time (re-runnable) catalog builder from wger.de; exports classify()
   reclassify-exercises.js  # re-applies classify() to the existing catalog in place, no live fetch
   fix-untagged-machine-equipment.js  # one-off: retags exercises.json's wger-fallback "Bodyweight" entries to "Cable machine" where the name/id says otherwise (see 3d)

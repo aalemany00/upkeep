@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Local-only helper scripts for the Upkeep app (not deployed with the static site).",
   "scripts": {
-    "coach-note": "node coach-note.js"
+    "coach-note": "node coach-note.js",
+    "coach-ask": "node coach-ask.js"
   },
   "dependencies": {
     "firebase-admin": "^12.6.0"
