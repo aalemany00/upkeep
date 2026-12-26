@@ -1,4 +1,4 @@
-var CACHE_NAME = "upkeep-v16-ios-date-boxes";
+var CACHE_NAME = "upkeep-v17-instant-updates";
 // Only the true app shell is precached at install time. exercises.json
 // (a large data file) and gym.js are deliberately left out of cache.addAll:
 // precaching them here competes with the page's own fetch for the same
@@ -46,7 +46,10 @@ var SHELL_FILES = [
 
 self.addEventListener("install", function (event) {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(function (cache) { return cache.addAll(SHELL_FILES); })
+    caches.open(CACHE_NAME).then(function (cache) {
+      // "reload" skips the browser's own 10-minute copy.
+      return cache.addAll(SHELL_FILES.map(function (url) { return new Request(url, { cache: "reload" }); }));
+    })
   );
   self.skipWaiting();
 });
@@ -72,9 +75,12 @@ self.addEventListener("fetch", function (event) {
 
   // Network-first: always try the latest version, fall back to cache when
   // offline (same tradeoff Artifact 2 made — avoids a stale shell sticking
-  // around after an update).
+  // around after an update). GitHub Pages lets browsers reuse a file for 10
+  // minutes without asking, so our own code is always checked (a quick "not
+  // changed" when it's the same). Images rarely change and are left alone.
+  var ownCode = req.url.indexOf(self.location.origin) === 0 && req.destination !== "image";
   event.respondWith(
-    fetch(req)
+    (ownCode ? fetch(req, { cache: "no-cache" }) : fetch(req))
       .then(function (res) {
         var copy = res.clone();
         caches.open(CACHE_NAME).then(function (cache) { cache.put(req, copy); });

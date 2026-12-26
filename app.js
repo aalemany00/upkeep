@@ -37,8 +37,38 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+// ---------------------------------------------------------------------
+// New versions. A home-screen app on a phone can stay open for days, so it
+// checks on opening and every time it comes back to the front. sw.js has to
+// change for a release to be noticed: bump CACHE_NAME.
+// ---------------------------------------------------------------------
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js"));
+  const hadVersion = !!navigator.serviceWorker.controller; // false on a first visit
+  let busy = false; // tapped or typed since the app was opened or came back
+  let typed = false;
+  for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, () => { busy = true; }, true);
+  document.addEventListener("input", () => { busy = typed = true; }, true);
+
+  let registration = null;
+  window.addEventListener("load", async () => {
+    try { registration = await navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }); } catch (err) { console.error("Could not set up offline use", err); }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    busy = typed;
+    registration?.update().catch(() => {}); // offline: try again next time
+  });
+
+  let handled = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadVersion || handled) return;
+    handled = true;
+    // Nobody's in the middle of anything: just switch. Otherwise let them choose when.
+    if (!busy) { location.reload(); return; }
+    const bar = document.getElementById("update-bar");
+    bar.hidden = false;
+    bar.querySelector("button").addEventListener("click", () => location.reload());
+  });
 }
 
 // ---------------------------------------------------------------------
