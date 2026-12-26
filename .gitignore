@@ -6,3 +6,8 @@ node_modules/
 # commit real credentials.
 scripts/serviceAccountKey.json
 scripts/node_modules/
+
+# Firebase emulator output
+firestore-debug.log
+firebase-debug.log
+.firebase/

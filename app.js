@@ -18,6 +18,7 @@ import { computeDailyGoals, GOAL_LABELS } from "./nutrition.js";
 import { normalizeFeedUrl, occursOnDate, isEventExpired, generateRecurrenceDates, DEFAULT_EVENT_COLOR, DEFAULT_FEED_COLOR, GYM_EVENT_COLOR } from "./calendar.js";
 import { CARDIO_WARMUP, CARDIO_COOLDOWN, DAILY_STRETCH_ROUTINE } from "./warmups.js";
 import { COACH_AVATARS, coachAvatarById } from "./coach-avatars.js";
+import { readSteps, readSleep, planHealth } from "./health.js";
 import { icon, progressRingSvg, mountainIllustrationSvg } from "./icons.js";
 
 // Fills every static [data-icon] placeholder (sidebar nav, settings rows,
@@ -689,6 +690,11 @@ function subscribeAll(uid) {
     foodView.render();
   });
   watch(doc(db, "users", uid, "meta", "garmin"), (snap) => renderGarminStatus(snap.data()));
+  watch(doc(db, "users", uid, "meta", "health"), (snap) => {
+    health = snap.data() || {};
+    watchHealthInbox();
+    renderHealth();
+  });
   watch(doc(db, "users", uid, "meta", "diet"), (snap) => {
     diet = snap.exists() ? snap.data() : null;
     dietReady = true;
@@ -817,6 +823,9 @@ function teardownSubscriptions() {
   calendarEvents = [];
   calendarFeeds = [];
   renderGarminStatus(null);
+  health = {};
+  watchHealthInbox();
+  renderHealth();
   customCategories = {};
 
   // Reset UI left over from a previous account in this same browser tab
@@ -885,11 +894,14 @@ async function addEntry(type, fields, dateKeyOverride) {
 }
 
 // `replacing`: the caller is about to add their own version, which the Garmin
-// sync already respects. Any other delete has to be remembered, or the next
+// and Apple Health imports already respect. Any other delete has to be remembered, or the next
 // sync would bring the entry back.
 async function removeEntry(id, { replacing = false } = {}) {
   if (!currentUid) return;
-  if (id.startsWith("garmin-") && !replacing) await setDoc(doc(db, "users", currentUid, "meta", "garmin"), { skip: arrayUnion(id) }, { merge: true });
+  const from = id.match(/^(garmin|health)-/)?.[1];
+  if (from && !replacing) await setDoc(doc(db, "users", currentUid, "meta", from), { skip: arrayUnion(id) }, { merge: true });
+  // Garmin has the same night, and would otherwise fill the gap.
+  if (id.startsWith("health-sleep-") && !replacing) await setDoc(doc(db, "users", currentUid, "meta", "garmin"), { skip: arrayUnion(id.replace("health", "garmin")) }, { merge: true });
   await deleteDoc(doc(db, "users", currentUid, "entries", id));
 }
 
@@ -1200,7 +1212,8 @@ function dashboardWaterEditHtml() {
 // Activity form — moved here per Adrian's ask so Steps follows the same
 // tap-to-edit pattern as Sleep/Weight instead of a separate-tab form).
 // Kept out of .stat-card-label: pixel-theme.js finds each card by that text.
-const fromGarmin = (entry) => (entry?.source === "garmin" ? ` <span class="from-garmin">from Garmin</span>` : "");
+const IMPORTED = { garmin: "Garmin", apple: "Apple Health" };
+const importedTag = (entry) => (Object.hasOwn(IMPORTED, entry?.source ?? "") ? ` <span class="imported-tag">from ${IMPORTED[entry.source]}</span>` : "");
 
 function dashboardStepsCardHtml(steps, entry) {
   const goal = goals.stepsGoal;
@@ -1214,7 +1227,7 @@ function dashboardStepsCardHtml(steps, entry) {
         ${hasGoal ? progressRingSvg(pct, { size: 44, stroke: 4 }) : ""}
       </div>
       <div class="stat-card-label">Steps</div>
-      <div class="stat-card-value">${steps}${hasGoal ? `<span class="stat-goal"> / ${goal}</span>` : ""}${fromGarmin(entry)}</div>
+      <div class="stat-card-value">${steps}${hasGoal ? `<span class="stat-goal"> / ${goal}</span>` : ""}${importedTag(entry)}</div>
       ${hasGoal ? `<div class="bar-track"><div class="bar-fill ${over ? "over" : ""}" style="width:${pct}%"></div></div>` : ""}
     </button>`;
 }
@@ -1243,7 +1256,7 @@ function dashboardSleepCardHtml(sleepHours, entry) {
         ${progressRingSvg(pct, { size: 44, stroke: 4 })}
       </div>
       <div class="stat-card-label">Sleep</div>
-      <div class="stat-card-value">${formatSleepHours(sleepHours) || "0h"}<span class="stat-goal"> / ${formatSleepHours(goal)}</span>${fromGarmin(entry)}</div>
+      <div class="stat-card-value">${formatSleepHours(sleepHours) || "0h"}<span class="stat-goal"> / ${formatSleepHours(goal)}</span>${importedTag(entry)}</div>
       <div class="bar-track"><div class="bar-fill ${over ? "over" : ""}" style="width:${pct}%"></div></div>
     </button>`;
 }
@@ -1260,7 +1273,7 @@ function dashboardWeightCardHtml(weightEntry) {
         <span class="stat-card-icon">${icon("scale", { size: 18 })}</span>
       </div>
       <div class="stat-card-label">Weight</div>
-      <div class="stat-card-value">${weightEntry ? `${weightEntry.lb} lb` : "Not logged"}${goalText}${fromGarmin(weightEntry)}</div>
+      <div class="stat-card-value">${weightEntry ? `${weightEntry.lb} lb` : "Not logged"}${goalText}${importedTag(weightEntry)}</div>
     </button>`;
 }
 
@@ -2019,6 +2032,96 @@ function renderGarminStatus(garmin) {
 }
 
 // ---------------------------------------------------------------------
+// Apple Health. Websites can't read it, so an iPhone shortcut leaves the last
+// week in this person's healthInbox document (see firestore.rules) and the app
+// files it whenever it's open. Reading and deciding is in health.js.
+// ---------------------------------------------------------------------
+let health = {};          // meta/health: { token, skip }
+let healthInbox = null;   // what the shortcut last left
+let healthInboxToken = null;
+let unsubHealthInbox = null;
+let healthWork = Promise.resolve(); // one filing at a time
+
+function watchHealthInbox() {
+  const token = health.token || null;
+  if (token === healthInboxToken) return;
+  unsubHealthInbox?.();
+  unsubHealthInbox = null;
+  healthInbox = null;
+  healthInboxToken = token;
+  if (!token) return;
+  const uid = currentUid;
+  unsubHealthInbox = onSnapshot(doc(db, "healthInbox", token), (snap) => {
+    healthInbox = snap.data() || null;
+    renderHealth();
+    if (healthInbox) healthWork = healthWork.then(() => fileHealth(uid)).catch((err) => console.error("Could not save Apple Health data", err));
+  }, (err) => console.error("Apple Health sync stopped", err));
+}
+
+const readInbox = () => ({ steps: readSteps(healthInbox?.steps), sleep: readSleep(healthInbox?.sleep) });
+
+async function fileHealth(uid) {
+  if (uid !== currentUid || !healthInbox) return;
+  const { steps, sleep } = readInbox();
+  const incoming = [...steps, ...sleep];
+  if (!incoming.length) return;
+  const mine = collection(db, "users", uid, "entries");
+  const first = incoming.map((h) => h.dateKey).sort()[0];
+  const existing = (await getDocs(query(mine, where("dateKey", ">=", first)))).docs.map((d) => ({ ...d.data(), id: d.id }));
+  const { writes, deletes } = planHealth(incoming, existing, health.skip);
+  if (uid !== currentUid || !(writes.length + deletes.length)) return;
+  const batch = writeBatch(db);
+  for (const w of writes) {
+    // When it happened, so older days don't jump ahead of today's entries.
+    const at = dateFromKey(w.fields.dateKey);
+    at.setHours(...w.time.split(":").map(Number), 0, 0);
+    batch.set(doc(mine, w.id), { ...w.fields, createdAt: Timestamp.fromDate(at) });
+  }
+  for (const id of deletes) batch.delete(doc(mine, id));
+  await batch.commit();
+}
+
+function renderHealth() {
+  const on = !!health.token;
+  document.getElementById("goals-health-start").hidden = on;
+  document.getElementById("goals-health-on").hidden = !on;
+  if (!on) return;
+  const { steps, sleep } = readInbox();
+  const sent = healthInbox && (healthInbox.steps || healthInbox.sleep);
+  const day = (list) => dateFromKey(list[list.length - 1].dateKey).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const missed = ["steps", "sleep"].filter((k) => healthInbox?.[k] && !{ steps, sleep }[k].length);
+  document.getElementById("goals-health-status").textContent = !sent ? "Waiting for your iPhone. Follow the steps below, then run the shortcut once."
+    : [steps.length ? `Steps up to ${day(steps)}.` : "", sleep.length ? `Sleep up to ${day(sleep)}.` : "", missed.length ? `Your iPhone sent ${missed.join(" and ")}, but nothing could be read from it. Check the Text part of the shortcut.` : ""].filter(Boolean).join(" ");
+  const setup = document.getElementById("goals-health-setup");
+  if (!setup.dataset.touched) setup.open = !sent;
+}
+
+const healthAddress = (field) => `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/%28default%29/documents/healthInbox/${health.token}?updateMask.fieldPaths=${field}&currentDocument.exists=true`;
+
+document.getElementById("goals-health-setup").querySelector("summary").addEventListener("click", (e) => { e.currentTarget.parentElement.dataset.touched = "1"; });
+document.getElementById("goals-health-start").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  try {
+    const token = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    await setDoc(doc(db, "healthInbox", token), { uid: currentUid, steps: "", sleep: "" });
+    await setDoc(doc(db, "users", currentUid, "meta", "health"), { token }, { merge: true });
+  } catch (err) {
+    console.error("Could not set up Apple Health", err);
+    toast("That didn't work. Try again in a minute.");
+  }
+  e.target.disabled = false;
+});
+document.querySelectorAll("[data-copy-health]").forEach((btn) => btn.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(healthAddress(btn.dataset.copyHealth)); toast("Copied. Paste it into the shortcut."); }
+  catch { window.prompt("Copy this address:", healthAddress(btn.dataset.copyHealth)); }
+}));
+document.getElementById("goals-health-off").addEventListener("click", async () => {
+  if (!confirm("Turn off Apple Health? The shortcut will stop working. Steps and sleep already here stay.")) return;
+  await deleteDoc(doc(db, "healthInbox", health.token));
+  await setDoc(doc(db, "users", currentUid, "meta", "health"), { token: null }, { merge: true });
+});
+
+// ---------------------------------------------------------------------
 // Imported calendar feeds
 // ---------------------------------------------------------------------
 function renderCalendarFeeds() {
@@ -2227,7 +2330,7 @@ function renderTodayEntries() {
   const entryRows = today
     .map((e) => `
       <li class="entry-row">
-        <span>${describeEntry(e)}${fromGarmin(e)}</span>
+        <span>${describeEntry(e)}${importedTag(e)}</span>
         <button class="remove-btn" data-remove-id="${e.id}" title="Delete">&times;</button>
       </li>`)
     .join("");
@@ -2620,6 +2723,7 @@ deleteForm.addEventListener("submit", async (e) => {
     await reauthenticateWithCredential(auth.currentUser, credential);
 
     const uid = currentUid;
+    if (health.token) await deleteDoc(doc(db, "healthInbox", health.token));
     for (const name of ["entries", "workoutLogs", "coachNotes", "calendarEvents", "calendarFeeds", "dayNotes", "foods", "coachRequests", "meta", "profile", "split"]) {
       await deleteAllDocs(collection(db, "users", uid, name));
     }
@@ -2926,7 +3030,7 @@ function renderGymCardioEntries() {
   list.innerHTML = today
     .map((e) => `
       <li class="entry-row">
-        <span>${describeEntry(e)}${fromGarmin(e)}</span>
+        <span>${describeEntry(e)}${importedTag(e)}</span>
         <button class="remove-btn" data-remove-id="${e.id}" title="Delete">&times;</button>
       </li>`)
     .join("");

@@ -7,5 +7,22 @@ service cloud.firestore {
     match /users/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
+
+    // Where an iPhone shortcut leaves steps and sleep. A shortcut can't sign
+    // in, so the document's 48-character random id is the key: whoever has it
+    // can replace those two texts, and nothing else. Only the owner can read,
+    // create or delete it.
+    match /healthInbox/{token} {
+      function signedIn() { return request.auth != null; }
+      function shaped(d) {
+        return d.keys().hasOnly(['uid', 'steps', 'sleep'])
+          && d.get('steps', '') is string && d.get('steps', '').size() < 5000
+          && d.get('sleep', '') is string && d.get('sleep', '').size() < 100000;
+      }
+      allow get, delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && token.matches('^[0-9a-f]{48}$') && shaped(request.resource.data);
+      allow update: if request.resource.data.uid == resource.data.uid && shaped(request.resource.data);
+    }
   }
 }

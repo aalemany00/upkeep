@@ -21,6 +21,9 @@ function toMs(t) {
 // what the person's clock said.
 const clock = (t) => { const ms = toMs(t); return Number.isFinite(ms) ? new Date(ms).toISOString().slice(11, 16) : null; };
 
+// Steps are left out: a watch only counts them while it's worn, and the phone
+// (health.js) sees more of the day.
+//
 // Lifting is left out on purpose: sets are logged in Fitness, in more detail.
 const NOT_CARDIO = /strength|yoga|pilates|breath|meditat|mobility|stretch|gaming|esport|driving|motor|snowmobil|atv|flying|floor_climb|transition/;
 export function cardioType(typeKey) {
@@ -38,24 +41,11 @@ export function cardioType(typeKey) {
 
 // → [{ id, type, dateKey, at, ... }]. `at` is when it happened, in ms: the app
 // orders by it, and importing old days must not look like new activity.
-export function readGarmin({ steps, summaries, sleep, weight, activities }) {
+export function readGarmin({ sleep, weight, activities }) {
   const out = [];
   const add = (id, type, dateKey, at, fields) => {
     if (isKey(dateKey)) out.push({ id: `garmin-${id}`, type, dateKey, at: Number.isFinite(at) ? at : Date.parse(`${dateKey}T20:00:00Z`), fields });
   };
-
-  // Two lists cover steps. Either one is enough; only the second has calories.
-  const days = new Map(list(steps).map((d) => [d.calendarDate, { steps: round(positive(d.totalSteps)), active: 0 }]));
-  for (const d of list(summaries?.data)) {
-    days.set(d.calendarDate, {
-      steps: Math.max(days.get(d.calendarDate)?.steps || 0, round(positive(d.movement?.steps?.value))),
-      active: round(positive(d.calories?.burnedActive))
-    });
-  }
-  for (const [dateKey, d] of days) {
-    if (!d.steps) continue; // watch not worn: not logged, rather than zero
-    add(`steps-${dateKey}`, "activity", dateKey, NaN, { steps: d.steps, ...(d.active && { caloriesBurned: d.active }) });
-  }
 
   for (const s of list(sleep)) {
     const hours = round(positive(s.sleepTimeSeconds) / 3600, 2);
@@ -113,23 +103,15 @@ export function planChanges(incoming, existing, { skip = [], from, to, activitie
     return !same;
   });
 
-  // Garmin counts a workout's calories in the day's active calories too, and
-  // the app adds the two together.
-  const cardioKcal = {};
-  for (const c of [...mine.filter((e) => e.type === "cardio"), ...keep.filter((g) => g.type === "cardio").map((g) => ({ dateKey: g.dateKey, ...g.fields }))]) {
-    cardioKcal[c.dateKey] = (cardioKcal[c.dateKey] || 0) + positive(c.caloriesBurned);
-  }
-
   const writes = [];
   for (const g of keep) {
     const fields = { type: g.type, dateKey: g.dateKey, source: "garmin", ...g.fields };
-    if (g.type === "activity" && fields.caloriesBurned) fields.caloriesBurned = Math.max(0, fields.caloriesBurned - (cardioKcal[g.dateKey] || 0));
     const old = prior.get(g.id);
     if (!old || Object.entries(fields).some(([k, v]) => old[k] !== v)) writes.push({ id: g.id, at: g.at, fields });
   }
 
   // Remove a Garmin entry once theirs replaces it, or the workout is gone
-  // from Garmin. A missing day of steps or sleep is more likely a hiccup.
+  // from Garmin. A missing night is more likely a hiccup.
   const kept = new Set(keep.map((g) => g.id));
   const seen = new Set(incoming.map((g) => g.id));
   const deletes = [...prior.values()].filter((e) => !kept.has(e.id) && e.dateKey >= from && e.dateKey <= to

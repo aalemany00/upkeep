@@ -133,7 +133,7 @@ on the Actions tab.
 ## Garmin
 
 ```bash
-node sync-garmin.js          # copy steps, sleep, weight and cardio from Garmin
+node sync-garmin.js          # copy sleep, weight and cardio from Garmin
 ```
 
 `.github/workflows/sync-garmin.yml` runs it twice an hour. It fills one
