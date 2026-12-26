@@ -653,7 +653,12 @@ the point Chris's Unit 3 feedback asked to mark.
   every half hour. Anything I log myself is used instead, and a Garmin entry
   I delete stays deleted. Lifting is left out because I log sets in Fitness.
 - Tested with a stand-in for Garmin and made-up data, because the key is
-  mine to create. Not yet tried with my real Garmin account.
+  mine to create.
+- First sync with my real account worked, but showed a mistake the made-up
+  data had missed. I record gym visits in Garmin as Multisport, and 12 of them
+  came in as about 95 minutes of cardio. Now only the real cardio parts do.
+- Garmin's sleep and weight for Dec 25 matched what I'd typed. Its steps are
+  close on days I wear the watch and far too low on days I don't.
 - Also removed an empty gap in the Log tab's date box on phones.
 
 ## Open items
