@@ -87,7 +87,9 @@ try {
   // Kept in the account, not printed: tells a gap in Garmin from a bug here.
   const found = { days, summaries: data.summaries?.data?.length ?? 0, activities: data.activities?.length ?? 0 };
   for (const g of incoming) found[g.type] = (found[g.type] || 0) + 1;
-  batch.set(status, { found, lastTriedAt: Timestamp.now(), error: failed.length ? `Couldn't read ${failed.map((n) => label[n]).join(" or ")} this time.` : null, ...(!failed.length && { lastSyncedAt: Timestamp.now(), version: VERSION }) }, { merge: true });
+  const latest = {};
+  for (const g of incoming) if (!latest[g.type] || g.dateKey > latest[g.type].dateKey) latest[g.type] = { dateKey: g.dateKey, ...g.fields };
+  batch.set(status, { found, latest, lastTriedAt: Timestamp.now(), error: failed.length ? `Couldn't read ${failed.map((n) => label[n]).join(" or ")} this time.` : null, ...(!failed.length && { lastSyncedAt: Timestamp.now(), version: VERSION }) }, { merge: true });
   await batch.commit();
   console.log(`Synced ${days} days: ${writes.length + deletes.length} changes${failed.length ? `, ${failed.length} of ${names.length} parts failed` : ""}.`);
 } catch (err) {
