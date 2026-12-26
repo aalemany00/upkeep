@@ -1260,7 +1260,7 @@ code, no AI. Running against the real service since 2026-12-26.
   `readGarmin`, or older days keep the old result.
 - `meta/garmin.found` (how much Garmin returned) and `.latest` (its newest
   values) are there for debugging without printing health data in public logs.
-- Steps are not imported: a watch only counts them while it's worn. On 11 of
+- Steps are not imported: a watch only counts them while it's worn. On 13 of
   26 days Garmin had under 1,000 or none. See 2t.
 - `meta/garmin` also holds the status shown in Settings.
 - Don't put anything inside `.stat-card-label`: `pixel-theme.js` finds each
