@@ -22,7 +22,7 @@ function toMs(t) {
 const clock = (t) => { const ms = toMs(t); return Number.isFinite(ms) ? new Date(ms).toISOString().slice(11, 16) : null; };
 
 // Lifting is left out on purpose: sets are logged in Fitness, in more detail.
-const NOT_CARDIO = /strength|yoga|pilates|breath|meditat|mobility|stretch|gaming|esport|driving|motor|snowmobil|atv|flying|floor_climb/;
+const NOT_CARDIO = /strength|yoga|pilates|breath|meditat|mobility|stretch|gaming|esport|driving|motor|snowmobil|atv|flying|floor_climb|transition/;
 export function cardioType(typeKey) {
   const k = String(typeKey || "").toLowerCase();
   if (NOT_CARDIO.test(k)) return null;
@@ -38,17 +38,23 @@ export function cardioType(typeKey) {
 
 // → [{ id, type, dateKey, at, ... }]. `at` is when it happened, in ms: the app
 // orders by it, and importing old days must not look like new activity.
-export function readGarmin({ summaries, sleep, weight, activities }) {
+export function readGarmin({ steps, summaries, sleep, weight, activities }) {
   const out = [];
   const add = (id, type, dateKey, at, fields) => {
     if (isKey(dateKey)) out.push({ id: `garmin-${id}`, type, dateKey, at: Number.isFinite(at) ? at : Date.parse(`${dateKey}T20:00:00Z`), fields });
   };
 
+  // Two lists cover steps. Either one is enough; only the second has calories.
+  const days = new Map(list(steps).map((d) => [d.calendarDate, { steps: round(positive(d.totalSteps)), active: 0 }]));
   for (const d of list(summaries?.data)) {
-    const steps = round(positive(d.movement?.steps?.value));
-    if (!steps) continue; // watch not worn: not logged, rather than zero
-    const active = round(positive(d.calories?.burnedActive));
-    add(`steps-${d.calendarDate}`, "activity", d.calendarDate, NaN, { steps, ...(active && { caloriesBurned: active }) });
+    days.set(d.calendarDate, {
+      steps: Math.max(days.get(d.calendarDate)?.steps || 0, round(positive(d.movement?.steps?.value))),
+      active: round(positive(d.calories?.burnedActive))
+    });
+  }
+  for (const [dateKey, d] of days) {
+    if (!d.steps) continue; // watch not worn: not logged, rather than zero
+    add(`steps-${dateKey}`, "activity", dateKey, NaN, { steps: d.steps, ...(d.active && { caloriesBurned: d.active }) });
   }
 
   for (const s of list(sleep)) {
@@ -69,6 +75,9 @@ export function readGarmin({ summaries, sleep, weight, activities }) {
   }
 
   for (const a of list(activities)) {
+    // A multisport recording is a wrapper around its parts, which are listed
+    // too. A gym visit is often one: treadmill, then lifting.
+    if (a.isParent || /multi_?sport/i.test(a.activityType?.typeKey || "")) continue;
     const kind = cardioType(a.activityType?.typeKey);
     const durationMin = round(positive(a.duration) / 60);
     if (!kind || !durationMin || !/^\d+$/.test(String(a.activityId))) continue;
