@@ -670,8 +670,9 @@ the point Chris's Unit 3 feedback asked to mark.
   to a private drop box in the database. Settings has the steps.
 - Claude tested it with pretend phone data on a local copy of the database.
 - I approved the new database rules. Claude published them and checked them on
-  the live database with a test account. Still to do: make the shortcut on my
-  iPhone and see if real data comes through.
+  the live database with a test account.
+- Made the shortcut on my iPhone and steps came through. No sleep had arrived
+  from it when Claude checked, so sleep still comes from Garmin or from me.
 
 ## Open items
 
