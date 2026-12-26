@@ -534,6 +534,27 @@ the point Chris's Unit 3 feedback asked to mark.
   failed to register in the test browser pane (unconfirmed on a real
   browser); everything else checked out clean.
 
+## 2026-12-26 — "The site looks different on PC vs. phone"
+
+- Said the site looked different between my PC and my phone. Asked
+  Claude to find out why rather than guess.
+- Turned out to be real: light/dark theme was only ever saved in
+  localStorage, defaulting to whatever each device's OS dark-mode
+  setting happened to be — not an actual design bug, just two devices
+  disagreeing on which (very different-looking) palette to use, with no
+  way for one device's manual toggle to reach the other.
+- Asked Claude to make it sync through the account instead. It added the
+  theme choice to the same `goals` doc/live-sync already used for the
+  coach picker and gym availability.
+- Caught its own bug before telling me it was done: the first version
+  compared against the wrong thing (`localStorage`, which turned out to
+  be shared across browser tabs on the same device) instead of what was
+  actually painted on screen, so a second tab could silently stay on the
+  old theme forever. Found it by actually testing with two tabs signed
+  into the same throwaway account, not just reading the code back. Fixed
+  and re-verified live (one tab's toggle updating the other with no
+  reload) before calling it done.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from

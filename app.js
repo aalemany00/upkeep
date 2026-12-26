@@ -618,6 +618,7 @@ onboardingForm.addEventListener("submit", async (e) => {
     daysPerWeek: onboardingDays.length,
     preferredDays: onboardingDays,
     coachAvatar: onboardingCoachAvatar,
+    theme: currentTheme(),
     ...dailyGoals
   }, { merge: true });
 
@@ -655,6 +656,18 @@ function subscribeAll(uid) {
   const goalsRef = doc(db, "users", uid, "meta", "goals");
   unsubGoals = onSnapshot(goalsRef, (snap) => {
     goals = snap.exists() ? snap.data() : {};
+    // Cross-device theme sync: the account's stored choice wins over
+    // whatever this device had locally (OS preference or an older local
+    // toggle), same live-sync mechanism as coachAvatar/preferredDays below.
+    // Compare against the DOM attribute, not currentTheme() -- localStorage
+    // is shared across same-origin tabs, so another tab's write can make
+    // currentTheme() already match goals.theme while THIS tab's own
+    // document still shows the stale theme, and the guard would then wrongly
+    // skip applying it here. setTheme() is idempotent, so just call it.
+    if ((goals.theme === "light" || goals.theme === "dark") &&
+        goals.theme !== document.documentElement.getAttribute("data-theme")) {
+      setTheme(goals.theme);
+    }
     fillGoalsForm();
     renderDashboard();
     renderVitaminChips();
@@ -870,8 +883,16 @@ function setTheme(theme) {
   if (subtitle) subtitle.textContent = theme === "dark" ? "Dark mode" : "Light mode";
   if (iconEl) iconEl.innerHTML = icon(theme === "dark" ? "moon" : "sun", { size: 18 });
 }
+// Only the explicit toggle writes to Firestore — applying a theme that just
+// arrived FROM a goals snapshot (see subscribeAll's unsubGoals below) must
+// not write it right back, or every device would echo the change at every
+// other device forever.
 function toggleTheme() {
-  setTheme(currentTheme() === "dark" ? "light" : "dark");
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  setTheme(next);
+  if (currentUid) {
+    setDoc(doc(db, "users", currentUid, "meta", "goals"), { theme: next }, { merge: true }).catch(() => {});
+  }
 }
 document.getElementById("theme-toggle-btn")?.addEventListener("click", toggleTheme);
 setTheme(currentTheme()); // sync the Settings row's label/icon with whatever the head script already applied

@@ -1083,6 +1083,52 @@ picker in Settings rendered perfectly.
 
 ---
 
+### 2n. Light/dark theme now syncs across devices via the account (2026-12-26)
+
+Adrian noticed the site "looked different" on PC vs. phone. Root cause
+wasn't a bug in the pixel theme itself — `data-theme` (`light`/`dark`)
+was stored **only in `localStorage`**, defaulting to each device's own
+`prefers-color-scheme` the first time it loaded there. Two devices with
+different OS/browser dark-mode settings would genuinely show different
+palettes (`--bg:#f1d1ae` warm tan vs. `--bg:#1e322c` dark green — not a
+subtle difference), and toggling "Dark mode" in Settings on one device
+never touched the other.
+
+- **Fix**: `theme` now also lives in `users/{uid}/meta/goals` (same doc
+  and same `onSnapshot` live-sync already used for `coachAvatar`,
+  `preferredDays`, etc.). `toggleTheme()` writes it on explicit toggle;
+  onboarding seeds it from whatever's showing at signup
+  (`theme: currentTheme()`); the `goalsRef` snapshot handler applies the
+  account's value whenever it differs from what's **currently painted in
+  this tab's DOM** — deliberately `document.documentElement.getAttribute
+  ("data-theme")`, not `currentTheme()` (which reads `localStorage`).
+- **Bug caught during verification, not before shipping**: the first
+  version of this fix compared against `currentTheme()` instead of the
+  DOM attribute. `localStorage` is shared across same-origin tabs, so a
+  second tab could have `localStorage` already agreeing with the new
+  Firestore value (written by a different tab) while its own `<html>`
+  element still visibly showed the old theme — the guard then skipped
+  calling `setTheme()` and that tab silently never repainted. Caught by
+  testing with two real tabs signed into the same account (not just
+  reasoning about the code), one tab's DOM forced to a value that
+  disagreed with what `localStorage` said, confirming the live
+  `onSnapshot` push alone (no reload) repaints the stale tab correctly
+  after the fix.
+- The pre-paint flash-prevention script in `index.html`'s `<head>` is
+  unchanged and still reads only `localStorage` (Firestore isn't
+  available synchronously before first paint) — a brand-new device still
+  flashes the OS-preference theme briefly before the account's choice
+  applies, same one-time cost as any client-only auth app without SSR.
+  `setTheme()` always writes `localStorage` too, so that same device's
+  *next* load is instant and correct with no flash.
+- Verified with two tabs signed into one throwaway account (not two
+  literal devices — same-origin localStorage is shared, which is exactly
+  what exposed the bug above): toggling theme on one tab updated the
+  Settings label and `data-theme` on the other, live, with no reload.
+  Account deleted via the in-app flow after.
+
+---
+
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 
 A second AI tool opened its own PR against this repo (not Claude Code) —
