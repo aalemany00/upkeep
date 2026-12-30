@@ -1325,6 +1325,9 @@ iPhone, with Apple Health set up. `sync-now.js` starts `sync-garmin.yml` and
   "Garmin doesn't have it" from "Upkeep missed it".
 - The iPhone part opens `shortcuts://run-shortcut?name=Upkeep`, so the
   shortcut must have that name. Not yet tried on a real iPhone.
+- It sets `syncRequestedAt` on every feed first, because `sync-calendars.js`
+  skips any it read in the last 3 hours without it.
+- Adrian's real key works (2026-12-30).
 
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 

@@ -2087,6 +2087,13 @@ async function syncNow() {
     const run = syncing = { garmin: garmin ? garminMark(garmin) : null, feeds: feedMarks(calendarFeeds), started: false };
     saySync("Starting...");
     renderSync();
+    // Without this, the job skips calendars it read in the last 3 hours.
+    if (calendarFeeds.length) {
+      const batch = writeBatch(db);
+      for (const f of calendarFeeds) batch.update(doc(db, "users", uid, "calendarFeeds", f.id), { syncRequestedAt: Timestamp.now(), timeZone: deviceTimeZone() });
+      try { await batch.commit(); } catch (err) { console.error("Could not ask for the calendars", err); }
+      if (uid !== currentUid || syncing !== run) return;
+    }
     const jobs = [garmin && "sync-garmin.yml", calendarFeeds.length && "sync-calendars.yml"].filter(Boolean);
     const problem = (await Promise.all(jobs.map((job) => startJob(syncKey, job)))).find(Boolean);
     if (uid !== currentUid || syncing !== run) return;

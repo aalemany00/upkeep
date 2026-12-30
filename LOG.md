@@ -706,8 +706,12 @@ the point Chris's Unit 3 feedback asked to mark.
 - Garmin refuses calls from web pages, so the button starts the job on GitHub.
   That needs a GitHub key I make once a year, allowed to do only that.
 - The automatic syncs are still on, for days I don't press it.
-- Claude tested it with a pretend key and pretend results. Still to do: add my
-  real key, and try the shortcut part on my iPhone.
+- I added my real key and it worked: that night's sleep came in from Garmin.
+- Claude then found the button wasn't refreshing calendars checked in the last
+  3 hours. Its test had faked the calendar job, so it missed that. Fixed, and
+  tested with the real job.
+- Still to do: set up Apple Health again with the new addresses, and try the
+  shortcut part of the button on my iPhone.
 
 ## Open items
 
