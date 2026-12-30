@@ -698,6 +698,17 @@ the point Chris's Unit 3 feedback asked to mark.
 - Claude noticed my Dec 29 sleep had saved as 31.2 hours. A bedtime after
   midnight was counted from the day before. Fixed for new entries.
 
+## 2026-12-30 — A Sync now button
+
+- I'd rather sync when I choose, so I asked for one button that syncs
+  everything. It's on the Dashboard: it starts the Garmin and calendar syncs,
+  and on my iPhone it also runs the Apple Health shortcut.
+- Garmin refuses calls from web pages, so the button starts the job on GitHub.
+  That needs a GitHub key I make once a year, allowed to do only that.
+- The automatic syncs are still on, for days I don't press it.
+- Claude tested it with a pretend key and pretend results. Still to do: add my
+  real key, and try the shortcut part on my iPhone.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from

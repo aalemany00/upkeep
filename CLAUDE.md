@@ -105,6 +105,8 @@ substantial lands — a new feature, a real bug fix, an architecture decision.
 - Apple Health (`health.js`): an iPhone shortcut leaves steps and sleep in
   two `healthInbox` documents, and the open app files them. Typed entries win, then
   Apple Health, then Garmin.
+- Sync now (`sync-now.js`): starts the Garmin and calendar jobs with the
+  person's own GitHub key, and opens the Apple Health shortcut on an iPhone.
 - Anything typed by a user, read from a photo or feed, or written by the
   model goes through `esc()` (`ui.js`) before it reaches `innerHTML`.
 

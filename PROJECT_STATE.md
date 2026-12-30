@@ -1307,6 +1307,25 @@ Reading and deciding are pure functions in `health.js`.
   auth,firestore` in the Terminal panel (Java can't start inside Claude's own
   shell), then point a copy of the site at it.
 
+### 2u. Sync now button (2026-12-30)
+
+On the Dashboard (`#sync-row`), for accounts with a GitHub key saved or, on an
+iPhone, with Apple Health set up. `sync-now.js` starts `sync-garmin.yml` and
+`sync-calendars.yml` through GitHub's API.
+
+- Garmin's API refuses browser calls (403 to the CORS check, 2026-12-30), so the
+  page can't read it directly. GitHub's API allows them.
+- The key is a fine-grained GitHub token the person makes: the upkeep
+  repository only, Actions read and write. It lives in `users/{uid}/meta/sync`,
+  which only they can read, and goes when the account is deleted. Never print
+  it, and don't accept classic `ghp_` tokens, which can open a whole account.
+- Done is judged by `meta/garmin.lastTriedAt` and each feed's
+  `lastSyncedAt` changing, not by asking GitHub. It gives up waiting after 3
+  minutes. The message names Garmin's newest sleep and weight days, which tells
+  "Garmin doesn't have it" from "Upkeep missed it".
+- The iPhone part opens `shortcuts://run-shortcut?name=Upkeep`, so the
+  shortcut must have that name. Not yet tried on a real iPhone.
+
 ## 2b. Animated Dashboard coach (merged 2026-11-19, built by ChatGPT/Codex)
 
 A second AI tool opened its own PR against this repo (not Claude Code) —
