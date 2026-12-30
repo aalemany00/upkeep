@@ -4,11 +4,16 @@ name: Sync Garmin
 # (scripts/sync-garmin.js). No AI. Does nothing until these repository secrets
 # exist: GARMIN_PERSONAL_API_KEY and GARMIN_ACCOUNT_EMAIL.
 #
-# GitHub runs scheduled jobs when it has room, which can be well after the
-# time below. To sync right away, use "Run workflow" on the Actions tab.
+# GitHub runs scheduled jobs when it has room: in December 2026 that was about
+# every 7 hours, not every 30 minutes. So this also runs after the other two
+# half-hourly jobs, which GitHub starts at other times. To sync right away, use
+# "Run workflow" on the Actions tab.
 on:
   schedule:
     - cron: "14,44 * * * *"
+  workflow_run:
+    workflows: ["Sync imported calendars", "Answer coach questions"]
+    types: [completed]
   workflow_dispatch: {}
 
 permissions:

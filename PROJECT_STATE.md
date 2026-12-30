@@ -1266,6 +1266,12 @@ code, no AI. Running against the real service since 2026-12-26.
 - Don't put anything inside `.stat-card-label`: `pixel-theme.js` finds each
   Dashboard card by that exact text.
 
+- **Timing (2026-12-30):** GitHub ran the half-hourly schedule about every 7
+  hours (longest 10.8). `sync-garmin.yml` now also runs when the calendar or
+  coach-question job finishes; over the same days all three together started
+  about every 2 hours (longest 5.8). Don't make those two follow Garmin back,
+  or they'd set each other off in a loop.
+
 ### 2t. Apple Health steps and sleep (2026-12-26)
 
 An iPhone shortcut PATCHes plain text to two `healthInbox/{token}` documents,

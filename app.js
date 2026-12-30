@@ -2273,8 +2273,9 @@ document.getElementById("goals-holiday-sync-btn")?.addEventListener("click", () 
 // ---------------------------------------------------------------------
 // Log view
 // ---------------------------------------------------------------------
-// Bedtime → wake time. wakeDateKey is the day being logged for (bedtime is
-// always the night *before* it). Building real Date objects — not just
+// Bedtime → wake time. wakeDateKey is the day being logged for. Bedtime is the
+// evening before it, unless it's earlier on the clock than waking up: then it
+// was after midnight, on the same day. Building real Date objects — not just
 // subtracting "HH:MM" clock times — means a daylight-saving transition
 // between those two timestamps is handled correctly by the browser's own
 // timezone rules, for whatever country/timezone the browser is in, with no
@@ -2287,7 +2288,7 @@ function sleepDurationHours(bedtime, wake, wakeDateKey) {
   wakeDay.setHours(wh, wm, 0, 0);
 
   const bedDay = new Date(wakeDay);
-  bedDay.setDate(bedDay.getDate() - 1);
+  if (bedtime >= wake) bedDay.setDate(bedDay.getDate() - 1);
   const [bh, bm] = bedtime.split(":").map(Number);
   bedDay.setHours(bh, bm, 0, 0);
 
