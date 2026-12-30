@@ -184,6 +184,10 @@
         </div>
         <div class="dash-date"><span class="tab-icon" data-icon="calendar" data-icon-size="16" aria-hidden="true"></span><span id="dash-date-text"></span></div>
       </div>
+      <div class="sync-row" id="sync-row" hidden>
+        <button type="button" class="btn primary small" id="sync-btn">Sync now</button>
+        <p class="subtle small" id="sync-status" role="status"></p>
+      </div>
 
       <div class="card-grid" id="dashboard-stats"></div>
 
@@ -551,6 +555,21 @@
           <h2 style="margin-top:12px;">Garmin</h2>
           <p class="subtle small">Sleep, weight and cardio come in from Garmin Connect every few hours, so new entries can take a while to show. Anything you log yourself is used instead of Garmin's, and nothing is sent back to Garmin.</p>
           <p id="goals-garmin-status" class="small"></p>
+          <details id="goals-sync-setup">
+            <summary class="link-btn">Set up the Sync button</summary>
+            <p class="subtle small">Puts a Sync now button on your Dashboard. It needs a key from GitHub, because that's where the Garmin sync runs. You do this once a year.</p>
+            <ol class="health-steps small">
+              <li>Open <a id="goals-sync-link" target="_blank" rel="noopener">GitHub's new key page</a> and sign in.</li>
+              <li>Under <strong>Repository access</strong>, pick <strong>Only select repositories</strong> and choose <strong>upkeep</strong>.</li>
+              <li>Under <strong>Permissions</strong>, check that <strong>Actions</strong> says <strong>Read and write</strong>. Add it if it isn't there.</li>
+              <li>Tap <strong>Generate token</strong>, copy the key and paste it here:
+                <input type="password" id="goals-sync-key" placeholder="github_pat_..." autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHub key" />
+                <button type="button" class="btn small" id="goals-sync-save">Save and sync</button></li>
+            </ol>
+            <p class="subtle small">The key is saved in your account, so the button works on every device you sign in on. It can start and stop Upkeep's jobs, but can't change code or read your other repositories.</p>
+          </details>
+          <p id="goals-sync-message" class="small" role="status"></p>
+          <button type="button" class="link-btn" id="goals-sync-off" hidden>Remove the Sync button key</button>
         </div>
 
         <h2 style="margin-top:12px;">Apple Health</h2>
@@ -570,7 +589,7 @@
               <li>Open its arrow. Set Method to <strong>PATCH</strong> and Request Body to <strong>JSON</strong>. Add a <strong>Dictionary</strong> named <code>fields</code>. Inside it, add a <strong>Dictionary</strong> named <code>steps</code>. Inside that, add <strong>Text</strong> named <code>stringValue</code> and set it to <strong>Repeat Results</strong>.</li>
               <li>Do 2 to 6 again below that for sleep, with these changes. Type is <strong>Sleep</strong>, with no Source and no Group By. The Text is <strong>Value</strong> <code>|</code> <strong>Start Date</strong> <code>|</code> <strong>End Date</strong>. The second dictionary is named <code>sleep</code>, and the Text in it uses the new Repeat Results. The address is: <button type="button" class="btn small" data-copy-health="sleep">Copy sleep address</button></li>
               <li>Tap play once and allow everything it asks for.</li>
-              <li>To make it automatic, open the <strong>Automation</strong> tab and tap <strong>+</strong>, then <strong>App</strong>. Pick an app you open every day, with <strong>Is Opened</strong> and <strong>Run Immediately</strong>, and choose the Upkeep shortcut. It can't run while your iPhone is locked, so a time of day won't work well.</li>
+              <li>Now <strong>Sync now</strong> on Upkeep's Dashboard runs this shortcut for you, if it's named Upkeep. If you'd rather it ran by itself, open the <strong>Automation</strong> tab and tap <strong>+</strong>, then <strong>App</strong>. Pick an app you open every day (not Upkeep), with <strong>Is Opened</strong> and <strong>Run Immediately</strong>, and choose the Upkeep shortcut. It can't run while your iPhone is locked, so a time of day won't work well.</li>
             </ol>
             <p class="subtle small">Keep the addresses to yourself. Someone who has one could send made-up steps or sleep, but couldn't see yours.</p>
           </details>

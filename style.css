@@ -1120,6 +1120,14 @@ select {
 .toast { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translate(-50%, 12px); max-width: min(90vw, 420px); background: #203e33; color: #fff2d6; border-radius: 10px; padding: 10px 16px; opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease; z-index: 60; }
 .health-steps { padding-left: 1.3em; display: grid; gap: 8px; }
 .health-steps code { overflow-wrap: anywhere; }
+.health-steps a { color: var(--accent); }
+.health-steps input { display: block; width: 100%; margin: 6px 0; }
+
+/* Dashboard: Sync now */
+.sync-row { display: flex; align-items: center; gap: 12px; margin: 12px 0 0; padding: 0 12px; }
+.sync-row[hidden] { display: none; }
+.sync-row .btn { flex: none; }
+.sync-row p { margin: 0; }
 .imported-tag { font-size: 0.8em; font-weight: 400; color: var(--subtle); white-space: nowrap; }
 #update-bar { position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; max-width: 92vw; background: #203e33; color: #fff2d6; border: 2px solid #b7c39e; border-radius: 10px; padding: 10px 14px; z-index: 61; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }

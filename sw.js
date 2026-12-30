@@ -1,4 +1,4 @@
-var CACHE_NAME = "upkeep-v21-late-bedtime";
+var CACHE_NAME = "upkeep-v22-sync-button";
 // Only the true app shell is precached at install time. exercises.json
 // (a large data file) and gym.js are deliberately left out of cache.addAll:
 // precaching them here competes with the page's own fetch for the same
@@ -40,6 +40,7 @@ var SHELL_FILES = [
   "./coach-desk.js",
   "./insights.js",
   "./health.js",
+  "./sync-now.js",
   "./firebase-config.js",
   "./manifest.json",
   "./icon.svg"

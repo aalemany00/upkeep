@@ -19,6 +19,7 @@ import { normalizeFeedUrl, occursOnDate, isEventExpired, generateRecurrenceDates
 import { CARDIO_WARMUP, CARDIO_COOLDOWN, DAILY_STRETCH_ROUTINE } from "./warmups.js";
 import { COACH_AVATARS, coachAvatarById } from "./coach-avatars.js";
 import { readSteps, readSleep, planHealth } from "./health.js";
+import { startJob, garminMark, feedMarks, feedsDone, NEW_KEY_URL } from "./sync-now.js";
 import { icon, progressRingSvg, mountainIllustrationSvg } from "./icons.js";
 
 // Fills every static [data-icon] placeholder (sidebar nav, settings rows,
@@ -689,11 +690,13 @@ function subscribeAll(uid) {
     savedMeals = docsOf(snap);
     foodView.render();
   });
-  watch(doc(db, "users", uid, "meta", "garmin"), (snap) => renderGarminStatus(snap.data()));
+  watch(doc(db, "users", uid, "meta", "garmin"), (snap) => { renderGarminStatus(snap.data()); checkSync(); });
+  watch(doc(db, "users", uid, "meta", "sync"), (snap) => { syncKey = snap.data()?.githubKey || ""; renderSync(); });
   watch(doc(db, "users", uid, "meta", "health"), (snap) => {
     health = snap.data() || {};
     watchHealthInbox();
     renderHealth();
+    renderSync();
   });
   watch(doc(db, "users", uid, "meta", "diet"), (snap) => {
     diet = snap.exists() ? snap.data() : null;
@@ -789,6 +792,7 @@ function subscribeAll(uid) {
   watch(feedsQuery, (snap) => {
     calendarFeeds = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderCalendarFeeds();
+    checkSync();
   });
 
   const categoriesRef = doc(db, "users", uid, "meta", "categories");
@@ -826,6 +830,7 @@ function teardownSubscriptions() {
   health = {};
   watchHealthInbox();
   renderHealth();
+  resetSync();
   customCategories = {};
 
   // Reset UI left over from a previous account in this same browser tab
@@ -2021,7 +2026,8 @@ setInterval(() => { renderDashCalendar(); renderDashDayPanel(); }, 60000);
 
 // The Garmin import is set up outside the app (scripts/README.md), so this
 // only shows up for the account it fills.
-function renderGarminStatus(garmin) {
+function renderGarminStatus(data) {
+  garmin = data || null;
   const el = document.getElementById("goals-garmin");
   el.hidden = !garmin?.lastTriedAt;
   if (el.hidden) return;
@@ -2030,6 +2036,103 @@ function renderGarminStatus(garmin) {
   status.textContent = [garmin.error, synced].filter(Boolean).join(" ");
   status.classList.toggle("error", !!garmin.error);
 }
+
+// ---------------------------------------------------------------------
+// Sync now. Starts the Garmin and calendar jobs on GitHub (sync-now.js) and,
+// on an iPhone, runs the Apple Health shortcut. A job is finished when what
+// it writes to this account changes, so the page only has to keep watching.
+// ---------------------------------------------------------------------
+let garmin = null;
+let syncKey = "";
+let syncing = null; // { garmin, feeds, timer } while waiting for the jobs
+const SYNC_WAIT = 180000;
+const onIPhone = /iPhone/.test(navigator.userAgent);
+const canRunShortcut = () => onIPhone && !!health.boxes;
+
+function renderSync() {
+  document.getElementById("sync-row").hidden = !syncKey && !canRunShortcut();
+  document.getElementById("sync-btn").disabled = !!syncing;
+  document.getElementById("goals-sync-setup").hidden = !!syncKey;
+  document.getElementById("goals-sync-off").hidden = !syncKey;
+}
+
+function saySync(text, bad = false) {
+  for (const id of ["sync-status", "goals-sync-message"]) {
+    const el = document.getElementById(id);
+    el.textContent = text;
+    el.classList.toggle("error", bad);
+  }
+}
+
+function endSync(text, bad) {
+  clearTimeout(syncing?.timer);
+  syncing = null;
+  if (text != null) saySync(text, bad);
+  renderSync();
+}
+
+function resetSync() {
+  syncKey = "";
+  endSync("");
+  document.getElementById("goals-sync-key").value = "";
+  document.getElementById("goals-sync-setup").open = false;
+}
+
+async function syncNow() {
+  if (syncing) return;
+  const uid = currentUid;
+  if (syncKey) {
+    // What's there now, noted first: a quick job could finish before GitHub's
+    // answer gets back here.
+    const run = syncing = { garmin: garmin ? garminMark(garmin) : null, feeds: feedMarks(calendarFeeds), started: false };
+    saySync("Starting...");
+    renderSync();
+    const jobs = [garmin && "sync-garmin.yml", calendarFeeds.length && "sync-calendars.yml"].filter(Boolean);
+    const problem = (await Promise.all(jobs.map((job) => startJob(syncKey, job)))).find(Boolean);
+    if (uid !== currentUid || syncing !== run) return;
+    if (problem) endSync(problem, true);
+    else {
+      saySync("Syncing. This takes about a minute.");
+      run.started = true;
+      run.timer = setTimeout(() => endSync("This is taking longer than usual. Anything new will show up here by itself."), SYNC_WAIT);
+      checkSync();
+    }
+  }
+  if (canRunShortcut()) location.href = "shortcuts://run-shortcut?name=Upkeep";
+}
+
+function checkSync() {
+  if (!syncing?.started) return;
+  if (syncing.garmin !== null && garminMark(garmin) === syncing.garmin) return;
+  if (!feedsDone(calendarFeeds, syncing.feeds)) return;
+  if (garmin?.error) { endSync(garmin.error, true); return; }
+  const day = (type) => garmin?.latest?.[type]?.dateKey && dateFromKey(garmin.latest[type].dateKey).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const newest = [["sleep", day("sleep")], ["weight", day("weight")]].filter(([, d]) => d).map(([name, d]) => `${name} ${d}`);
+  endSync(`Synced.${newest.length ? ` Newest in Garmin: ${newest.join(", ")}.` : ""}`);
+}
+
+document.getElementById("sync-btn").addEventListener("click", syncNow);
+document.getElementById("goals-sync-link").href = NEW_KEY_URL;
+document.getElementById("goals-sync-save").addEventListener("click", async () => {
+  const input = document.getElementById("goals-sync-key");
+  const key = input.value.trim();
+  // Only the kind that can be limited to one repository.
+  if (!/^github_pat_\w+$/.test(key)) { saySync("That doesn't look like a GitHub key. It starts with github_pat_.", true); return; }
+  try { await setDoc(doc(db, "users", currentUid, "meta", "sync"), { githubKey: key }); }
+  catch (err) { console.error("Could not save the key", err.code); saySync("That didn't save. Try again in a minute.", true); return; }
+  input.value = "";
+  syncKey = key;
+  syncNow();
+});
+// It sits inside the Settings form, which Enter would save instead.
+document.getElementById("goals-sync-key").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); document.getElementById("goals-sync-save").click(); }
+});
+document.getElementById("goals-sync-off").addEventListener("click", async () => {
+  if (!confirm("Remove the key? The Sync button will stop working. To cancel the key itself, delete it on GitHub too.")) return;
+  await deleteDoc(doc(db, "users", currentUid, "meta", "sync"));
+  endSync("");
+});
 
 // ---------------------------------------------------------------------
 // Apple Health. Websites can't read it, so an iPhone shortcut leaves the last
