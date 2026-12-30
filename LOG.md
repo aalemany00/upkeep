@@ -689,6 +689,15 @@ the point Chris's Unit 3 feedback asked to mark.
 - Still open: my shortcut needs the two new addresses, and its sleep text was
   arriving empty.
 
+## 2026-12-30 — Garmin entries slow to show up, and a 31-hour night
+
+- I said things I enter in Garmin Connect don't show up in Upkeep. The sync
+  worked, but GitHub was running it about every 7 hours instead of every 30
+  minutes. It now also runs after the other two scheduled jobs, which should
+  make it about every 2 hours. Settings no longer promises half an hour.
+- Claude noticed my Dec 29 sleep had saved as 31.2 hours. A bedtime after
+  midnight was counted from the day before. Fixed for new entries.
+
 ## Open items
 
 - Delete the `test-coach@example.com` test account and its food entry from
